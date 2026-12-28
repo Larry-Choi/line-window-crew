@@ -1,0 +1,15 @@
+# Godot이 컴퓨터마다 새로 만드는 캐시
+.godot/
+/android/
+# 내보낸 실행 파일
+/build/
+*.exe
+*.pck
+*.app
+# 개발 도구 결과물
+/tools/out/
+__pycache__/
+# 운영체제 부산물
+.DS_Store
+Thumbs.db
+desktop.ini

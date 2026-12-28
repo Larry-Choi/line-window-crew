@@ -1,0 +1,814 @@
+extends Node
+## 개발용: `-- --autotest --fresh`로 실행하면 장면을 돌며 user://shots/에 스크린샷을 찍고 끝낸다.
+## `--only=ground,gondola`처럼 일부 장면만 고를 수도 있다.
+## `--headless ... -- --autotest --soak --fresh`는 화면 없이 상점·의뢰·저장 규칙을 점검한다(저장은 dev_save.json을 따로 쓴다).
+var world: Node
+var out := "user://shots/"
+var scenes: Array = []
+var idx := -1
+var wait := 0
+
+func _ready() -> void:
+	DirAccess.make_dir_recursive_absolute(out)
+	world.hud.help.visible = false
+	for x in OS.get_cmdline_user_args():
+		if x.begins_with("--net="):
+			set_process(false)
+			var d: Node = load("res://scripts/dev_net.gd").new()
+			d.world = world
+			add_child(d)
+			return
+	if OS.get_cmdline_user_args().has("--soak"):
+		_soak()
+		return
+	if OS.get_cmdline_user_args().has("--probe"):
+		world.hud.help.visible = true
+		for c in world.get_children():   # 입력 확인용: 무거운 장면은 끄고 판정만 본다
+			if c is Node3D and c != world.player and c != world.gondola and c != world.truck and not c is Camera3D and not c is StaticBody3D:
+				c.visible = false
+		world.env.background_mode = Environment.BG_COLOR
+		world.env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		world.env.fog_enabled = false
+		world.sun.shadow_enabled = false
+		world.mirror_cam.cull_mask = 0
+		if OS.get_cmdline_user_args().has("--rich"):
+			Game.money = 1000.0
+			Game.hand_cleaned = 100.0
+			world.player.global_position = Vector3(78.0, 0.1, 119.0)
+			world.player.yaw = PI
+		if OS.get_cmdline_user_args().has("--late"):
+			Game.money = 3.0e6
+			Game.hand_cleaned = 2000.0
+			Game.has_gondola = true
+			Game.cable = 4
+			Game.winch = 3
+			Game.cart_lv = 4
+			Game.has_caps = true
+			Game.has_glide = true
+			Game.has_boots = true
+			Game.furn = 3
+			Game.medals = 9
+			Game.tool = 3
+			Game.gondola_x = 60.0
+			world.player.global_position = Vector3(66.0, 0.1, 104.0)
+		return
+	var only: PackedStringArray = []
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):
+			only = a.trim_prefix("--only=").split(",")
+	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone"]:
+		if only.is_empty() or only.has(n):
+			scenes.append(n)
+	print("renderer: ", RenderingServer.get_current_rendering_method())
+
+# 규칙 점검: 화면 없이 상점·의뢰·분실물·저장을 전부 한 번씩 돌린다
+func _ok(name: String, c: bool) -> void:
+	print("SOAK ", "통과 " if c else "실패 ", name)
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func _soak() -> void:
+	await _frames(5)
+	Game.tod = 12.0
+	var p = world.player
+	var e = world.events
+	# 정산: 트럭에 붓기 전에는 돈이 늘지 않는다
+	Game.add_manual(10.0, 0.0)
+	await _frames(20)
+	_ok("닦기만 해서는 돈이 안 들어온다", Game.money == 0.0 and Game.carried == 10.0)
+	stand(Game.truck_x, 107.6, PI, 0.0)
+	await _frames(3)
+	p._interact()
+	while p.unloading:
+		await _frames(1)
+	_ok("트럭에서 E로 비우면 정산된다 (%.1f)" % Game.money, Game.carried == 0.0 and abs(Game.money - 15.0) < 0.2)
+	# 높이·콤보·러시 배율
+	Game.add_manual(1.0, 200.0)
+	_ok("200 m 높이는 값 2배", abs(Game.carried_v - 2.0 * Game.combo) < 0.001)
+	Game.settle(1.0)
+	# 상점: 모든 줄을 끝까지 산다
+	Game.hand_cleaned = 5000.0
+	for id in ["tools", "garage", "office", "glass", "robots", "ctrl", "matrix", "boots"]:
+		Game.money = 1.0e15
+		Game.medals = 999
+		world.hud.open_shop(id, id)
+		var n := 0
+		for k in 400:
+			var its: Array = world.hud._items()
+			var hit := false
+			for i in its.size():
+				if its[i]["can"] and not (id in ["robots", "ctrl"] and k > 60):
+					world.hud._press(i)
+					n += 1
+					hit = true
+			if not hit:
+				break
+		_ok("상점 %s: %d번 구매" % [id, n], n > 0)
+		world.hud.close_shop()
+	_ok("전부 해금", Game.tool == 5 and Game.has_gondola and Game.cable == 4 and Game.winch == 3 and Game.cart_lv == 4 and Game.has_caps and Game.has_glide and Game.has_boots and Game.has_wave and Game.turret_n == Game.TURRET_MAX and Game.press == Game.PRESS_MAX and Game.furn == Game.FURN_MAX and Game.kiln and Game.perks["pay"] == 5 and Game.auto_settle())
+	Game.robots = [0, 0, 0, 0, 0, 0, 0]
+	Game.mx["c"] = 0.0
+	await _new_stuff()
+	# 의뢰 5종: 받기 → 끝내기, 그리고 시간 초과
+	stand(60.0, 104.0, 0.0, 0.0)
+	for kind in ["area", "stain", "height", "sector", "deliver"]:
+		var o := {}
+		for t in 200:
+			e._last_kind = ""
+			o = e._make_offer()
+			if o["kind"] == kind:
+				break
+		e.offer = o
+		e.accept()
+		var m0: int = Game.medals
+		await _frames(2)
+		match kind:
+			"area", "height":
+				e.on_wipe(60.0, 499.0, 1.0, o["need"] + 1.0, true)
+			"stain":
+				for c in e._marks.get_children():
+					if c.has_meta("p"):
+						var q: Vector2 = c.get_meta("p")
+						e.on_wipe(q.x, q.y, 1.0, 1.0, true)
+			"sector":
+				var k: int = e.job["key"]
+				Game.complete_sector(k)
+			"deliver":
+				p._set_mode(4)
+				Game.cart_pos = Vector2(e.job["pos"].x, 113.0)
+		await _frames(3)
+		_ok("의뢰 %s: %s" % [kind, o["title"]], Game.medals == m0 + 1 and e.job.is_empty())
+	p._set_mode(0)
+	e.offer = e._make_offer()
+	e.accept()
+	e.job["t"] = 0.01
+	await _frames(3)
+	_ok("의뢰 시간 초과 처리", e.job.is_empty())
+	# 분실물 전부(남벽·북벽)
+	for i in Game.FINDS.size():
+		var d: Dictionary = Game.FINDS[i]
+		if d["y"] > 0.0:
+			p._set_mode(2)
+			p.wall_pos = Vector2(d["x"], d["y"])
+			p.side = d.get("side", 1)
+		else:
+			p._set_mode(0)
+			p.global_position = Vector3(d["x"], 0.1, d.get("side", 1) * (100.0 + d["z"] + 1.0))
+		await _frames(3)
+	_ok("분실물 %d/%d" % [Game.found.size(), Game.FINDS.size()], Game.found.size() == Game.FINDS.size())
+	# 캡슐
+	p._set_mode(0)
+	p.side = 1
+	stand(Game.truck_x + 20.0, 104.0, 0.0, 0.0)
+	await _frames(2)
+	Game.add_manual(50.0)
+	var m1: float = Game.money
+	p._throw_capsule()
+	_ok("캡슐: 던지면 통이 빈다", Game.carried == 0.0 and Game.flying == 50.0)
+	while world._caps.size() > 0:
+		await _frames(1)
+	_ok("캡슐: 도착하면 정산", Game.flying == 0.0 and Game.money > m1)
+	# 황금 얼룩, 폭풍
+	e.gold.visible = true
+	e.gold.position = Vector3(60, 2, 100.1)
+	e.on_wipe(60.0, 2.0, 0.5, 0.1, true, -1)
+	_ok("반대쪽 벽에서는 안 잡힌다", e.gold.visible)
+	e.on_wipe(60.0, 2.0, 0.5, 0.1, true)
+	_ok("황금 얼룩 → 러시 %d초" % int(Game.rush), Game.rush > 20.0)
+	e.storm_next = 0.01
+	await _frames(3)
+	var day0 := []
+	for h in [7.0, 12.0, 18.0, 23.0]:
+		Game.tod = h
+		day0.append(Game.phase())
+	_ok("시간대 넷", day0 == [0, 1, 2, 3])
+	_ok("모래폭풍 시작", Game.storm > 30.0)
+	# 저장 왕복
+	Game.robots = [3, 1, 0, 0, 0, 0, 0]
+	Game.save_game()
+	var before := [Game.tool, Game.cart_lv, Game.furn, Game.kiln, Game.medals, Game.found.duplicate(), Game.perks.duplicate(), Game.robots.duplicate()]
+	var cash: float = Game.money
+	var f := FileAccess.open(Game.SAVE_PATH, FileAccess.READ)
+	Game.apply_state(JSON.parse_string(f.get_as_text()))
+	_ok("저장 → 불러오기 같음", before == [Game.tool, Game.cart_lv, Game.furn, Game.kiln, Game.medals, Game.found, Game.perks, Game.robots] and abs(Game.money - cash) <= cash * 1.0e-14)
+	Game.apply_state({"v": 1, "saved_at": Time.get_unix_time_from_system(), "money": 77.0, "tool": 2, "has_gondola": true, "cable": 1, "carried": 5.0, "robots": [2, 0, 0, 0, 0, 0, 0], "mx": {"c": 200, "w": 0, "s": 0, "l": 0, "e": 0}})
+	_ok("이전 판 저장도 열린다", Game.money == 77.0 and Game.tool == 2 and Game.cart_lv == 0 and Game.carried_v == 5.0 and Game.found.is_empty())
+	Game.apply_state({"front_col": 9, "col_prog": 12.0, "hand": [500, 501]})
+	_ok("이전 판의 로봇 전선과 섹터가 이어진다", Game.front_0 == 0 and Game.front_n == 9 and Game.is_clean(8 * 50) and Game.is_clean(500) and not Game.is_clean(9 * 50))
+	# 끝까지 닦고 새 교대+
+	Game.reset_vars()
+	Game.tool = 3
+	Game.robots = [0, 0, 0, 0, 0, 0, 40]
+	Game.hand[5] = true
+	Game.hand[20000 * 50] = true
+	var steps := 0
+	while not Game.won and steps < 40000:
+		Game.crew_rate = 0.0
+		Game._process(1.0)
+		steps += 1
+	_ok("두 벽을 끝까지 닦으면 완료 (%d초, %d열)" % [steps, Game.front_n], Game.won and Game.front_n == Game.COLS and abs(Game.side_done(1) - 1.0) < 1e-6 and abs(Game.side_done(-1) - 1.0) < 1e-6)
+	Game.order("shift")
+	_ok("새 교대+: 유리는 처음부터, 도구는 그대로", Game.shift == 1 and Game.front_n == 0 and Game.area_done() == 0.0 and Game.tool == 3 and Game.robots.max() == 0 and abs(Game.pay() - 2.25) < 0.001 and not Game.won)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.SAVE_PATH))
+	get_tree().quit()
+
+# 북벽, 순환도로, 작업조, 포탑, 물결포
+func _new_stuff() -> void:
+	var p = world.player
+	var cr = world.crew
+	Game.turrets = []
+	stand(200.0, -103.0, PI, 0.0)
+	await _frames(3)
+	_ok("북벽 앞에 서면 북쪽으로 친다", p.side == -1)
+	var a0 := Game.carried_v
+	var c0 := Game.combo
+	Game.tod = 12.0
+	var got: float = world.clean_brush(200.0, 2.0, 1.0, -1)
+	var k: int = Game.sec_key(200.0, 2.0, -1)
+	_ok("북벽이 닦이고 값은 1.5배 (%.2f m²)" % got, got > 2.5 and Game.partial_n.has(k) and k / 50 >= 17000 and abs((Game.carried_v - a0) / got - 1.5 * c0 * 1.01) < 0.03)
+	_ok("같은 자리 남벽은 그대로", not Game.partial.has(Game.sec_key(200.0, 2.0, 1)))
+	Game.settle(1.0e9)
+	# 카트로 서쪽 끝을 돌아 북벽까지
+	p._set_mode(4)
+	Game.cart_pos = Vector2(-21.0, 112.0)
+	Game.cart_yaw = 0.0
+	p.cart_v = 0.0
+	Input.action_press("fwd")
+	var t0 := Time.get_ticks_msec()
+	while Game.cart_pos.y > -112.0 and Time.get_ticks_msec() - t0 < 25000:
+		await _frames(1)
+	_ok("카트로 서쪽 끝을 돌아 북벽 도로에 닿는다 (z=%.0f)" % Game.cart_pos.y, Game.cart_pos.y <= -112.0 and p.side == -1)
+	Game.cart_pos = Vector2(-12.0, 0.0)
+	Game.cart_yaw = -PI * 0.5
+	p.cart_v = 10.0
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 2500:
+		await _frames(1)
+	Input.action_release("fwd")
+	_ok("두 벽 사이로는 못 들어간다 (x=%.1f)" % Game.cart_pos.x, Game.cart_pos.x < 0.5)
+	p.cart_v = 0.0
+	# 작업조: 종류마다 200초를 돌려 이름값만큼 진짜 면적이 닦이는지 본다
+	set_process(false)
+	world.set_process(false)
+	cr.set_process(false)
+	Game.set_process(false)
+	for side in [1, -1]:
+		for i in 7:
+			if side < 0 and i in [1, 2, 6]:
+				continue
+			stand(3000.0 + i * 700.0, side * 104.0, 0.0, 0.0)
+			p.side = side
+			Game.robots = [0, 0, 0, 0, 0, 0, 0]
+			Game.robots[i] = 1
+			Game.mx["l"] = 0.0
+			Game.perks["l"] = 0
+			cr._last.clear()
+			var ar := Game.area_done()
+			for n in 4000:
+				cr._simulate(0.05)
+				if n % 200 == 0:
+					world._process(0.05)
+			var rate: float = (Game.area_done() - ar) / 200.0
+			_ok("%s %s: 초당 %.2f m² (이름값 %.2f)" % ["남벽" if side > 0 else "북벽", cr.NAMES[i], rate, Game.crew_rate], Game.crew_rate > 0.5 and abs(rate / Game.crew_rate - 1.0) < 0.22)
+	Game.set_process(true)
+	# 깃발
+	Game.robots = [2, 0, 0, 0, 0, 0, 0]
+	Game.do_flag(Vector3(9000.0, 200.0, -1))
+	for n in 600:
+		cr._simulate(0.05)
+	var okf := true
+	for u in cr.units:
+		okf = okf and u["side"] == -1 and Vector2(u["p"].x - 9000.0, u["p"].y - 200.0).length() < 45.0
+	_ok("깃발을 꽂으면 로봇이 그리로 간다", okf and cr.units.size() == 2)
+	Game.do_flag(Vector3(-1, 0, 0))
+	Game.robots = [0, 0, 0, 0, 0, 0, 0]
+	# 포탑
+	Game.press = 0
+	Game.turret_n = 2
+	Game.do_turret(Vector3(12000.0, 0.0, 105.0))
+	Game.do_turret(Vector3(12100.0, 0.0, -105.0))
+	Game.do_turret(Vector3(12200.0, 0.0, 105.0))
+	_ok("가진 수만큼만 세운다", Game.turrets.size() == 2)
+	cr._sync_guns()
+	var a1 := Game.area_done()
+	for n in 3000:
+		cr._simulate(0.05)
+	var gz: float = Game.area_done() - a1
+	_ok("포탑 두 대가 앞 유리를 다 닦고 멈춘다 (%.0f m²)" % gz, gz > 300.0 and cr.guns[0]["idle"] and cr.guns[1]["idle"] and world.sector_progress(12001.0, 5.0, 1) > 0.6)
+	Game.do_turret(Vector3(-1.0, 0.0, 0.0))
+	_ok("거두면 다시 쓸 수 있다", Game.turrets.size() == 1)
+	Game.turrets = []
+	# 물결포
+	var m0: float = Game.money
+	var a2 := Game.area_done()
+	cr.launch(13000.0, 0.0, 1, 1.0, true)
+	for n in 400:
+		if cr.waves.is_empty():
+			break
+		cr._process(0.02)
+	_ok("물결포: %.0f m²를 닦고 바로 정산" % (Game.area_done() - a2), Game.area_done() - a2 > 20.0 and Game.money > m0 and cr.waves.is_empty())
+	set_process(true)
+	world.set_process(true)
+	cr.set_process(true)
+	p._set_mode(0)
+	p.side = 1
+
+var _pt := 0.0
+func _probe(dt: float) -> void:
+	_pt += dt
+	if _pt > 0.2:
+		_pt = 0.0
+		var p = world.player
+		print("PROBE help=", world.hud.help.visible, " shop=", world.hud.shop.visible, " cursor=", Game.cursor_mode, " mmode=", Input.mouse_mode, " mode=", p.mode, " pos=", p.global_position.snapped(Vector3.ONE * 0.1), " yaw=", snappedf(p.yaw, 0.01), " pitch=", snappedf(p.pitch, 0.01), " ring=", p.ring_on, p.ring_at.snapped(Vector3.ONE * 0.1), " cleaned=", snappedf(Game.cleaned, 0.1), " carried=", snappedf(Game.carried, 0.1), " money=", snappedf(Game.money, 0.1), " gond=", Vector2(Game.gondola_x, Game.gondola_y).snapped(Vector2.ONE * 0.1), " truck=", snappedf(world.truck.position.x, 0.1), " cart=", Game.cart_pos.snapped(Vector2.ONE * 0.1), " cv=", snappedf(p.cart_v, 0.1), " unl=", p.unloading, " combo=", snappedf(Game.combo, 0.01), " med=", Game.medals, " lv=", Game.cart_lv, " wall=", p.wall_pos.snapped(Vector2.ONE * 0.1), " hand=", snappedf(Game.hand_cleaned, 0.1), " job=", world.events.job.get("title", ""), " offer=", world.events.offer.get("title", ""), " tool=", Game.tool, " q=", Game.quality, " menu=", world.hud.menu.visible, " peers=", Net.peers.size(), " client=", Net.client, " seen=", Net.others().size(), " nick=", Game.nick, " tod=", snappedf(Game.tod, 0.01), " side=", p.side, " cyaw=", snappedf(Game.cart_yaw, 0.01), " guns=", Game.turrets.size(), " gunn=", Game.turret_n, " wcd=", snappedf(Game.wave_cd, 0.1), " wave=", Game.has_wave, " units=", world.crew.units.size(), " crew=", snappedf(Game.crew_rate, 0.1), " flag=", 0 if Game.flag.is_empty() else 1, " nd=", snappedf(Game.side_done(-1) * 8.5e7, 0.1), " bots=", Game.robots[0] + Game.robots[1] + Game.robots[2] + Game.robots[3])
+
+func _process(dt: float) -> void:
+	if OS.get_cmdline_user_args().has("--soak"):
+		return
+	if scenes.is_empty():
+		_probe(dt)
+		return
+	wait -= 1
+	if wait > 0:
+		return
+	if idx >= 0:
+		get_viewport().get_texture().get_image().save_png(out + scenes[idx] + ".png")
+		print("shot ", scenes[idx], " draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+	idx += 1
+	if idx >= scenes.size():
+		get_tree().quit()
+		return
+	call("_" + scenes[idx])
+	wait = 7 if scenes[idx] in ["truck", "gold"] else 14
+
+func stand(x: float, z: float, yaw: float, pitch: float) -> void:
+	var p = world.player
+	p._set_mode(0)
+	p._blend = 0.0
+	p.global_position = Vector3(x, 0.1, z)
+	p.yaw = yaw
+	p.pitch = pitch
+
+func wipe_rect(x0: float, y0: float, x1: float, y1: float) -> void:
+	var r: float = Game.brush_r()
+	var y := y0
+	var i := 0
+	while y <= y1:
+		var x := x0
+		while x <= x1:
+			world.clean_brush(x, y + sin(x * 1.7 + i) * r * 0.25, r)
+			Game.carried = 0.0
+			Game.carried_v = 0.0
+			x += r * 0.5
+		y += r * 1.1
+		i += 1
+
+func _mate(id: int, name_: String, suit: int, f: Callable) -> void:   # 통신 없이 동료를 세워 본다
+	Net.active = true
+	Net.peers[1] = {"name": "나", "suit": 0}
+	Net.peers[id] = {"name": name_, "suit": suit}
+	if not Net.avatars.has(id):
+		var a: Node3D = load("res://scripts/avatar.gd").new()
+		a.world = world
+		a.title = name_
+		a.suit = suit
+		world.add_child(a)
+		Net.avatars[id] = a
+	var q = load("res://scripts/rig.gd").S.new()
+	f.call(q)
+	Net.avatars[id].feed(Net.pack(q))
+
+func _crew() -> void:
+	Game.has_gondola = true
+	Game.cart_lv = 3
+	Game.gondola_x = 160.0
+	Game.cart_pos = Vector2(200.0, 113.0)
+	_mate(2, "민수", 1, func(q):
+		q.pos = Vector3(25.5, 0.0, 102.8)
+		q.yaw = 0.35
+		q.ring = Vector3(24.6, 1.9, 100.1)
+		q.touch = true
+		q.wiping = true
+		q.r = 0.6
+		q.tool = 1
+		q.gond = Vector2(70.0, 0.0)
+		q.cart = Vector2(80.0, 113.0))
+	_mate(3, "지은", 2, func(q):
+		q.mode = 1
+		q.pos = Vector3(31.0, 5.2, 102.0)
+		q.gond = Vector2(31.0, 5.0)
+		q.ring = Vector3(31.8, 7.2, 100.1)
+		q.touch = true
+		q.yaw = -0.2
+		q.pitch = 0.1
+		q.r = 0.9
+		q.tool = 2
+		q.cart = Vector2(90.0, 113.0))
+	_mate(4, "현우", 3, func(q):
+		q.mode = 4
+		q.cart = Vector2(29.0, 108.2)
+		q.cart_yaw = PI * 0.5 + 0.35
+		q.pos = Vector3(29.0, 0.0, 108.2)
+		q.gond = Vector2(100.0, 0.0))
+
+func _coop() -> void:
+	_base()
+	_t_at(15.0)
+	Game.tool = 1
+	wipe_rect(21.0, 0.4, 25.0, 2.6)
+	_crew()
+	stand(20.0, 108.0, -1.05, 0.10)
+
+func _coop2() -> void:
+	_t_at(20.2)
+	_crew()
+	stand(19.0, 110.0, -0.95, 0.10)
+
+func _solo() -> void:
+	for id in Net.avatars.keys():
+		Net._drop_avatar(id)
+	Net.active = false
+	Net.peers.clear()
+
+func _menu() -> void:
+	_t_at(9.0)
+	for id in Net.avatars.keys():
+		Net._drop_avatar(id)
+	Net.active = false
+	Net.peers.clear()
+	stand(20.0, 108.0, -1.05, 0.05)
+	Net.rooms["192.168.0.12"] = {"name": "민수", "n": 2, "t": 99.0}
+	Game.nick = "일로"
+	world.hud.menu.name_e.text = "일로"
+	world.hud.toggle_menu()
+
+func _t_at(t: float) -> void:
+	Game.tod = t
+	world.day.apply()
+
+func _d_dawn() -> void:
+	_base()
+	_t_at(6.4)
+	Game.tool = 1
+	stand(14.0, 104.6, -0.75, 0.02)
+
+func _d_noon() -> void:
+	world.hud.close_all()
+	_t_at(12.0)
+	stand(11.6, 102.9, 0.2, 0.05)
+
+func _d_dusk() -> void:
+	_solo()
+	world.hud.close_all()
+	_t_at(18.0)
+	stand(30.0, 112.5, 1.25, 0.05)
+
+func _d_night() -> void:
+	world.hud.close_all()
+	_t_at(23.5)
+	stand(30.0, 113.0, -1.0, 0.16)
+
+func _d_night2() -> void:
+	world.hud.close_all()
+	_t_at(22.0)
+	Game.tool = 1
+	wipe_rect(6.0, 0.4, 11.0, 2.6)
+	stand(11.6, 102.9, 0.35, 0.05)
+
+func _d_night3() -> void:
+	world.hud.close_all()
+	_t_at(1.0)
+	stand(60.0, 175.0, 0.1, 0.12)
+
+func _base() -> void:
+	world.hud.close_all()
+	Game.rush = 0.0
+	Game.storm = 0.0
+	world.hud.shop.visible = false
+	world.hud.shop_id = ""
+	world.player.shop_open = false
+
+func _outside(at: Vector3, to: Vector3) -> void:   # 바깥에서 본 작업자
+	var c := Camera3D.new()
+	c.cull_mask = 7
+	world.add_child(c)
+	c.global_position = at
+	c.look_at(to)
+	c.fov = 45.0
+	c.make_current()
+
+func _rig() -> void:
+	_ground()
+	_outside(Vector3(13.2, 1.5, 100.5), Vector3(11.6, 1.0, 102.4))
+
+func _rig2() -> void:
+	_cart()
+	Input.action_release("fwd")
+	world.player.cart_v = 0.0
+	_outside(Vector3(37.6, 1.9, 108.8), Vector3(40.0, 1.0, 112.0))
+
+func _rig3() -> void:
+	_gondola()
+	_outside(Vector3(55.6, 20.4, 100.8), Vector3(52.0, 19.2, 102.2))
+
+func _ground() -> void:
+	_solo()
+	Game.tool = 1
+	wipe_rect(6.0, 0.4, 11.0, 2.6)
+	world.player.cam.make_current()
+	stand(11.6, 102.6, 0.35, 0.0)
+
+func _truck() -> void:
+	world.hud.close_all()
+	Game.carried = 60000.0
+	Game.carried_v = 70.0
+	Game.truck_x = 12.0
+	world.truck.position.x = 12.0
+	stand(10.0, 107.8, PI - 0.15, 0.10)
+	world.player._start_unload()
+
+func _hubs() -> void:
+	Game.hand_cleaned = 450.0
+	stand(60.0, 108.0, PI - 0.55, 0.06)
+
+func _glass() -> void:
+	Game.hand_cleaned = 450.0
+	Game.furn = 2
+	Game.stock = 900.0
+	stand(180.0, 113.0, PI + 0.35, 0.08)
+
+func _shop() -> void:
+	Game.money = 5000.0
+	Game.hand_cleaned = 450.0
+	stand(78.0, 119.0, PI, 0.0)
+	world.hud.open_shop("garage", "장비 정비소")
+
+func _cart() -> void:
+	world.hud.close_all()
+	world.player.cam.make_current()
+	_base()
+	Game.cart_lv = 4
+	Game.cart_pos = Vector2(40.0, 112.0)
+	Game.cart_yaw = -PI * 0.5
+	world.cart_call = null
+	var p = world.player
+	p._set_mode(4)
+	p._blend = 0.0
+	p.look = 0.0
+	p.pitch = -0.12
+	p.cart_v = 18.0
+
+func _roller() -> void:
+	_base()
+	Game.cart_lv = 4
+	Game.cart_pos = Vector2(40.0, 104.0)
+	Game.cart_yaw = -PI * 0.5
+	var p = world.player
+	p._set_mode(4)
+	p._blend = 0.0
+	p.look = 0.75
+	p._look_t = 99.0
+	p.pitch = 0.02
+	p.cart_v = 9.0
+	p.held = true
+	Input.action_press("fwd")
+
+func _cart_out() -> void:
+	Input.action_release("fwd")
+	world.player.held = false
+	Game.cart_lv = 4
+	Game.cart_pos = Vector2(40.0, 112.0)
+	Game.cart_yaw = -PI * 0.5 + 0.5
+	stand(36.4, 114.6, -PI * 0.5 + 0.6, -0.18)
+
+func _gondola() -> void:
+	world.player.cam.make_current()
+	Game.money = 5000.0
+	Game.hand_cleaned = 450.0
+	Game.has_gondola = true
+	Game.cable = 2
+	Game.tool = 2
+	Game.gondola_x = 52.0
+	Game.gondola_y = 18.0
+	wipe_rect(46.0, 15.0, 52.5, 24.0)
+	var p = world.player
+	p._set_mode(1)
+	p._blend = 0.0
+	p.yaw = 0.25
+	p.pitch = 0.05
+
+func _gondola_down() -> void:
+	_gondola()
+	world.player.yaw = -1.1
+	world.player.pitch = -0.55
+
+func _room() -> void:
+	world.player._enter_room(Game.WINDOWS[0])
+	world.player._blend = 0.0
+
+func _boots() -> void:
+	world.player.cam.make_current()
+	Game.has_boots = true
+	var p = world.player
+	p._set_mode(2)
+	p._blend = 0.0
+	p.wall_pos = Vector2(70.0, 30.0)
+	p.heading = 1.1
+	p.pitch = -0.28
+	for i in 40:
+		var o: Vector2 = p.wall_pos
+		p.wall_pos += Vector2(cos(p.heading), sin(p.heading)) * 0.3
+		world.clean_swath(o.x, o.y, p.wall_pos.x, p.wall_pos.y, Game.brush_r() * 1.2)
+		Game.carried = 0.0
+
+func _glide() -> void:
+	world.player.cam.make_current()
+	Game.has_glide = true
+	Game.has_gondola = true
+	stand(80.0, 140.0, -1.0, 0.05)
+	world.player.global_position.y = 60.0
+	world.player.gliding = true
+	world.player._force_air = true
+	world.player.velocity = Vector3(8, -2, 0)
+
+func _gold() -> void:
+	_base()
+	Game.tool = 1
+	stand(20.0, 103.4, -0.1, 0.0)
+	var e = world.events
+	e.gold.position = Vector3(21.0, 1.7, 100.1)
+	e.gold.visible = true
+	e.gold_t = 20.0
+	e.offer = {"kind": "stain", "title": "찌든 얼룩 6개 지우기", "need": 6.0, "time": 70.0, "k": 1.0}
+	e.accept()
+
+func _storm() -> void:
+	_base()
+	Game.storm = 30.0
+	world.events._storm_k = 1.0
+	stand(26.0, 109.0, -1.25, 0.04)
+
+func _big() -> void:
+	_base()
+	world.events._storm_k = 0.0
+	Game.tool = 5
+	Game.gondola_x = 150.0
+	Game.gondola_y = 60.0
+	Game.cable = 2
+	world._goff = 5.2
+	wipe_rect(140.0, 54.0, 152.0, 64.0)
+	var p = world.player
+	p._set_mode(1)
+	p._blend = 0.0
+	p.yaw = 0.2
+	p.pitch = 0.0
+
+func _robots() -> void:
+	_base()
+	_t_at(15.0)
+	Game.robots = [3, 2, 1, 1, 0, 1, 0]
+	Game.front_0 = 0
+	Game.front_n = 9
+	Game.has_gondola = true
+	stand(74.0, 140.0, -0.55, 0.12)
+
+func _run(sec: float) -> void:   # 작업조만 앞서 돌려 놓는다
+	for n in int(sec / 0.05):
+		world.crew._simulate(0.05)
+	for u in world.crew.units:
+		u["show"] = u["p"]
+
+func _crew1() -> void:   # 땅에서 닦는 사람 눈에 보이는 Mk1·Mk2
+	_solo()
+	_base()
+	_t_at(15.0)
+	Game.reset_vars()
+	Game.tod = 15.0
+	world.rebuild()
+	Game.tool = 1
+	Game.robots = [3, 2, 0, 0, 0, 0, 0]
+	stand(63.0, 107.0, 0.5, 0.12)
+	world.player._process(0.02)
+	_run(45.0)
+
+func _crew2() -> void:
+	Game.robots = [4, 3, 2, 1, 0, 0, 0]
+	stand(60.0, 122.0, -0.25, 0.30)
+	world.player._process(0.02)
+	_run(25.0)
+
+func _crew3() -> void:   # 밤
+	_t_at(23.0)
+
+func _crew4() -> void:   # 큰 장비
+	_t_at(10.0)
+	Game.robots = [4, 3, 2, 2, 1, 1, 1]
+	stand(60.0, 175.0, -0.35, 0.22)
+	world.player._process(0.02)
+	_run(40.0)
+
+func _guns() -> void:
+	Game.reset_vars()
+	Game.tod = 11.0
+	world.rebuild()
+	world.day.apply()
+	Game.turret_n = 3
+	Game.turrets = [{"x": 58.0, "z": 105.0}, {"x": 66.0, "z": 105.5}]
+	stand(53.0, 112.0, -0.6, 0.10)
+	world.player._process(0.02)
+	world.crew._sync_guns()
+	_run(30.0)
+
+func _wave() -> void:
+	Game.has_wave = true
+	Game.tool = 3
+	stand(80.0, 110.0, 0.0, 0.16)
+	world.player._process(0.02)
+	world.crew.launch(80.0, 0.0, 1, 1.0, true)
+	for i in 12:
+		world.crew._run_wave(world.crew.waves[0], 0.04)
+	world.crew.waves[0]["v"] = 0.4
+
+func _north() -> void:
+	Game.reset_vars()
+	Game.tod = 14.0
+	world.rebuild()
+	world.day.apply()
+	Game.tool = 2
+	stand(24.0, -104.0, PI - 0.5, 0.05)
+	world.player._process(0.02)
+	for i in 8:
+		world.clean_swath(20.0, 0.5 + i * 0.5, 26.0 + sin(i) * 0.6, 0.5 + i * 0.5, 0.6, -1)
+
+func _north2() -> void:
+	Game.hand_cleaned = 2000.0
+	stand(20.0, -112.0, -1.25, 0.04)
+
+func _west() -> void:
+	stand(-30.0, 122.0, 0.05, 0.02)
+
+func _west2() -> void:
+	stand(-22.0, 60.0, -0.75, 0.10)
+
+func _northg() -> void:
+	Game.has_gondola = true
+	Game.gondola_side = -1
+	Game.gondola_x = 52.0
+	Game.gondola_y = 18.0
+	Game.cable = 2
+	Game.tool = 2
+	var p = world.player
+	p._set_mode(1)
+	p.side = -1
+	p._blend = 0.0
+	p.yaw = PI + 0.25
+	p.pitch = 0.05
+	for i in 8:
+		world.clean_swath(47.0, 15.0 + i, 52.5, 15.0 + i, 0.8, -1)
+
+func _northb() -> void:
+	Game.has_boots = true
+	var p = world.player
+	p._set_mode(2)
+	p.side = -1
+	p._blend = 0.0
+	p.wall_pos = Vector2(70.0, 30.0)
+	p.heading = 1.1
+	p.pitch = -0.28
+	for i in 40:
+		var o: Vector2 = p.wall_pos
+		p.wall_pos += Vector2(cos(p.heading), sin(p.heading)) * 0.3
+		world.clean_swath(o.x, o.y, p.wall_pos.x, p.wall_pos.y, Game.brush_r() * 1.2, -1)
+		Game.carried = 0.0
+
+
+func _shop2() -> void:
+	Game.money = 5000.0
+	Game.hand_cleaned = 2000.0
+	Game.turret_n = 1
+	stand(84.0, -119.0, 0.0, 0.0)
+	world.hud.open_shop("garage", "북벽 정비소")
+
+func _shop3() -> void:
+	Game.won = true
+	Game.medals = 4
+	world.hud.open_shop("office", "감독 사무소")
+
+func _helpv() -> void:
+	world.hud.close_all()
+	world.hud.help.visible = true
+
+func _drone() -> void:
+	Game.reset_vars()
+	Game.tod = 16.6
+	world.hud.close_all()
+	world.hud.help.visible = false
+	world.rebuild()
+	world.day.apply()
+	Game.tool = 3
+	Game.robots = [1, 0, 1, 2, 0, 0, 0]
+	Game.flag = {"x": 60.0, "y": 11.0, "side": 1}
+	stand(66.0, 117.0, 0.35, 0.26)
+	world.player._process(0.02)
+	_run(12.0)

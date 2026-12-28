@@ -1,0 +1,10 @@
+# 윈도우와 맥을 오가도 줄바꿈 차이로 파일이 전부 바뀐 것처럼 보이지 않게 한다
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.glb binary
+*.bin binary
+*.wav binary
+*.ogg binary
+*.otf binary

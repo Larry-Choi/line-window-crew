@@ -1,0 +1,111 @@
+extends Node3D
+## 동료 한 명: 로봇 몸(rig), 이름표, 그 사람의 곤돌라와 카트. 받은 자세 값을 부드럽게 따라간다.
+
+const Rig := preload("res://scripts/rig.gd")
+const FZ := 100.0
+var world: Node
+var title := ""
+var suit := 1
+var rig: Node3D
+var raw := PackedFloat32Array()
+var fresh := false            # 자세를 한 번이라도 받았다
+var busy := 0.0               # 방금까지 닦고 있었다
+var fill := 0.0               # 통이 찬 정도
+var tag: Label3D
+var gond := {}
+var cart := {}
+var roller: Node3D
+var _spin: Node3D
+var _to := Rig.S.new()
+var _cart_prev := Vector2.ZERO
+var _snap := true
+
+func _ready() -> void:
+	rig = Rig.new()
+	rig.world = world
+	rig.suit = suit
+	add_child(rig)
+	tag = world.marker(self, title, Vector3.ZERO)
+	tag.modulate = Rig.SUITS[suit].lightened(0.55)
+	gond = world.make_gondola()
+	add_child(gond["node"])
+	cart = world.make_cart()
+	add_child(cart["node"])
+	roller = Node3D.new()
+	add_child(roller)
+	_spin = world.lk.roller(roller)
+	visible = false
+
+func feed(a: PackedFloat32Array) -> void:
+	raw = a
+	var q := _to
+	if int(a[0]) != q.mode or Vector3(a[1], a[2], a[3]).distance_to(q.pos) > 14.0:
+		_snap = true
+	q.mode = int(a[0])
+	q.pos = Vector3(a[1], a[2], a[3])
+	q.yaw = a[4]
+	q.pitch = a[5]
+	q.look = a[6]
+	q.heading = a[7]
+	q.wall = Vector2(a[8], a[9])
+	q.cart = Vector2(a[10], a[11])
+	q.cart_yaw = a[12]
+	q.steer = a[13]
+	q.gond = Vector2(a[14], a[15])
+	q.goff = a[16]
+	q.ring = Vector3(a[17], a[18], a[19])
+	var fl := int(a[20])
+	q.touch = fl & 1 != 0
+	q.wiping = fl & 2 != 0
+	q.gliding = fl & 4 != 0
+	q.unloading = fl & 8 != 0
+	q.rolling = fl & 16 != 0
+	q.wave = fl & 32 != 0
+	q.side = -1 if fl & 64 else 1
+	q.gside = -1 if fl & 128 else 1
+	q.move = a[21]
+	q.r = a[22]
+	q.tool = int(a[23])
+	q.bob = a[24]
+	fill = a[25]
+	if q.wiping:
+		busy = 1.5
+	fresh = true
+
+func _process(raw_dt: float) -> void:
+	if not fresh:
+		return
+	var dt: float = min(raw_dt, 0.1)
+	busy = maxf(0.0, busy - dt)
+	var s = rig.s
+	var k: float = 1.0 if _snap else 1.0 - exp(-dt * 13.0)
+	_snap = false
+	for n in ["mode", "touch", "wiping", "gliding", "unloading", "rolling", "wave", "move", "r", "tool", "side", "gside"]:
+		s.set(n, _to.get(n))
+	for n in ["pos", "wall", "cart", "gond", "ring", "pitch", "look", "steer", "goff", "bob"]:
+		s.set(n, lerp(s.get(n), _to.get(n), k))
+	for n in ["yaw", "heading", "cart_yaw"]:
+		s.set(n, lerp_angle(s.get(n), _to.get(n), k))
+	visible = true
+	# 곤돌라·카트(각자 한 대씩)
+	gond["node"].visible = Game.has_gondola
+	world.place_gondola(gond, s.gond.x, s.gond.y, s.goff, s.gside)
+	cart["node"].visible = Game.cart_lv > 0
+	world.place_cart(cart, s.cart, s.cart_yaw, s.steer, _cart_prev)
+	_cart_prev = s.cart
+	cart["speed"].text = ""
+	roller.visible = s.rolling and s.mode == 4
+	if roller.visible:
+		roller.position = Vector3(s.cart.x, 0.0, s.side * FZ)
+		roller.rotation.y = 0.0 if s.side > 0 else PI
+		_spin.rotate_y(dt * 11.0)
+	var e: Transform3D = Rig.eye(s)
+	rig.update(dt, e, cart["parts"]["wheel"])
+	if roller.visible:
+		rig.puffs.global_position = Vector3(s.cart.x, 2.4, s.side * (FZ + 0.6))
+	var up: Vector3 = Vector3(0, 0, s.side) if s.mode == 2 else Vector3.UP
+	tag.global_position = e.origin + up * 0.75
+	tag.text = title + ("  손 흔드는 중" if s.wave else "")
+
+func _exit_tree() -> void:
+	pass

@@ -1,0 +1,1075 @@
+extends Node
+## 게임 상태와 경제. 자동 로드(Game)로 어디서든 접근한다.
+
+signal toast(text: String, gold: bool)
+signal sector_done(k: int, bonus: float)
+signal hub_opened(h: Dictionary)
+signal sound(name: String)
+signal upgraded(kind: String)          # 곤돌라·카트처럼 놓을 자리가 필요한 것을 처음 샀다
+signal found_one(i: int)
+signal shifted                        # 새 교대+가 시작됐다
+
+# ── 월드 규격 ──
+const GOAL := 170.0e6          # 170 km × 500 m × 벽 두 장의 바깥 면
+const LINE_LEN := 170000.0
+const WALL_H := 500.0
+const WALL_GAP := 200.0        # 두 장벽 바깥 면 사이
+const WALL_T := 24.0           # 장벽 두께
+const FACE_Z := 100.0          # 남쪽 장벽 바깥 면
+const SEC := 10.0              # 섹터 한 변
+const SROWS := 50
+const NC := 40                 # 섹터 한 변의 칸 수
+const CELL := 0.25
+const CELL_AREA := 0.0625
+const SEC_CELLS := 1600
+const DONE_AT := 1540          # 이만큼 닦으면 섹터 완료로 친다
+const SEC_AREA := 100.0
+const COL_AREA := 5000.0       # 열 하나(10 m × 500 m)
+const WCOLS := 17000           # 벽 하나의 열 수
+const COLS := 34000            # 두 벽. 남쪽 벽을 동쪽으로 갔다가 북쪽 벽을 서쪽으로 돌아온다
+const BASE_COLS := 120         # 본대는 1.2 km 지점부터 닦는다. 그 앞은 사람과 작업조 몫
+const NORTH_PAY := 1.5         # 북벽은 그늘이라 먼지가 굳어 있어 값이 비싸다
+
+# ── 공구상: 손 도구 ──
+const TOOLS := [
+	{"name": "극세사 걸레", "r": 0.35, "cap": 25.0, "cost": 0.0, "note": "지름 70 cm. 예산이 여기까지였다"},
+	{"name": "35 cm 스퀴지", "r": 0.55, "cap": 50.0, "cost": 30.0, "note": "창닦이의 기본기"},
+	{"name": "T바 와이드 스퀴지", "r": 0.9, "cap": 110.0, "cost": 180.0, "note": "한 번에 유리 석 장"},
+	{"name": "고압 세척건", "r": 1.5, "cap": 400.0, "cost": 1200.0, "note": "모래가 물줄기에 밀려난다"},
+	{"name": "회전 브러시", "r": 2.4, "cap": 2000.0, "cost": 9000.0, "note": "층 하나를 통째로 문지른다"},
+	{"name": "파사드 세척 붐", "r": 4.0, "cap": 12000.0, "cost": 80000.0, "note": "팔 길이만 8 m"},
+]
+# ── 정비소: 곤돌라 ──
+const GONDOLA_COST := 60.0
+const CABLE := [15.0, 40.0, 100.0, 220.0, 500.0]          # 올라갈 수 있는 높이
+const CABLE_COST := [300.0, 2500.0, 30000.0, 400000.0]
+const WINCH_COST := [200.0, 3000.0, 50000.0]              # 레벨마다 승강·주행 +50%
+# ── 정비소: 카트와 장비 ──
+const CART := [
+	{"name": "전동 카트", "cost": 200.0, "note": "지상을 시속 72 km로 달린다. C로 부르고 E로 탄다"},
+	{"name": "물탱크 짐칸", "cost": 900.0, "note": "통 용량 +50%"},
+	{"name": "터보 모터", "cost": 8000.0, "note": "카트 최고 속도 시속 160 km"},
+	{"name": "측면 롤러", "cost": 40000.0, "note": "벽 옆을 달리며 왼쪽 버튼을 누르면 높이 5 m까지 닦는다"},
+]
+const CAPS_COST := 900.0      # 정산 캡슐: Q로 통을 던지면 트럭이 받는다
+const CAPS_CD := 8.0
+const CAPS_RANGE := 260.0
+const GLIDE_COST := 4000.0    # 활공 날개: 곤돌라·벽에서 Space로 뛰어내린다
+# ── 유리 공방: 정산한 모래를 유리로 구워 한 번 더 번다 ──
+const FURN_COST := 900.0
+const FURN_COST_G := 4.2
+const FURN_RATE := 1.5        # 1단계가 초당 굽는 모래(m²분). 단계마다 3배
+const FURN_RATE_G := 3.0
+const FURN_MAX := 14
+const KILN_COST := 60000.0
+# ── 감독 사무소: 훈장으로 배우는 특성 ──
+const PERKS := [
+	{"id": "r", "name": "긴 팔", "max": 3, "cost": 2, "note": "닦는 반경 +8%"},
+	{"id": "combo", "name": "리듬 감각", "max": 2, "cost": 3, "note": "콤보 최대치 +0.5"},
+	{"id": "gold", "name": "매의 눈", "max": 3, "cost": 2, "note": "황금 얼룩이 25% 더 자주 나온다"},
+	{"id": "rush", "name": "긴 러시", "max": 3, "cost": 2, "note": "러시 시간 +5초"},
+	{"id": "pay", "name": "협상가", "max": 5, "cost": 4, "note": "단가 +10%"},
+	{"id": "l", "name": "원격 관제", "max": 3, "cost": 5, "note": "로봇 속도 +25%"},
+]
+# ── 분실물: 찾을 때마다 단가 +4% ──
+const FINDS := [
+	{"name": "주인 없는 안전모", "x": 96.0, "y": 0.0, "z": 42.0, "line": "안쪽에 '돌려주지 마세요'라고 적혀 있다"},
+	{"name": "삶은 달걀 한 판", "x": -22.0, "y": 0.0, "z": 26.0, "line": "모래 위에서 저절로 삶아졌다"},
+	{"name": "오아시스행 버스표", "x": 330.0, "y": 0.0, "z": 48.0, "line": "정류장이 아직 없다"},
+	{"name": "낙타 무늬 목베개", "x": 760.0, "y": 0.0, "z": 30.0, "line": "낙타가 쓰던 것 같다"},
+	{"name": "공사 완료 현수막", "x": 1500.0, "y": 0.0, "z": 22.0, "line": "날짜 칸이 비어 있다"},
+	{"name": "반쯤 남은 선크림", "x": 2600.0, "y": 0.0, "z": 40.0, "line": "SPF 숫자가 지워질 만큼 썼다"},
+	{"name": "170 km짜리 줄자", "x": 4200.0, "y": 0.0, "z": 26.0, "line": "끝은 아무도 못 봤다"},
+	{"name": "창틀에 낀 셔틀콕", "x": 88.0, "y": 12.0, "z": 0.7, "line": "누가 여기까지 쳤다"},
+	{"name": "비둘기 월세 계약서", "x": 28.0, "y": 34.0, "z": 0.7, "line": "보증금은 나뭇가지 세 개"},
+	{"name": "붙었다 떨어진 전단지", "x": 172.0, "y": 78.0, "z": 0.7, "line": "창문 닦아 드립니다, 연락 주세요"},
+	{"name": "고도 표시 풍선", "x": 60.0, "y": 185.0, "z": 0.7, "line": "내려오는 방법을 잊었다"},
+	{"name": "옥상 물탱크 열쇠", "x": 240.0, "y": 430.0, "z": 0.7, "line": "물탱크는 북쪽 장벽에 있다"},
+	{"name": "북쪽 표지판", "x": 14.0, "y": 0.0, "z": 34.0, "side": -1, "line": "'여기도 우리 구역'"},
+	{"name": "옥상 물탱크", "x": 150.0, "y": 0.0, "z": 46.0, "side": -1, "line": "열쇠가 안 맞는다"},
+	{"name": "그늘에서 자란 선인장", "x": 420.0, "y": 0.0, "z": 28.0, "side": -1, "line": "햇빛을 한 번도 못 봤다"},
+	{"name": "북벽 등반대 깃발", "x": 96.0, "y": 72.0, "z": 0.7, "side": -1, "line": "엘리베이터로 올라왔다고 적혀 있다"},
+]
+const FIND_PAY := 0.04
+# ── 부츠 연구실(창문 안) ──
+const BOOTS_COST := 25000.0
+# ── 로봇 공방 / 관제실 ──
+const ROBOTS := [
+	{"name": "로봇 청소기 Mk1", "cost": 400.0, "rate": 1.0, "ctrl": false, "note": "사람 곁의 유리를 혼자 돌며 닦는다"},
+	{"name": "로봇 청소기 Mk2", "cost": 4500.0, "rate": 8.0, "ctrl": false, "note": "더 넓게, 더 오래"},
+	{"name": "창닦이 로봇", "cost": 55000.0, "rate": 60.0, "ctrl": false, "note": "흡착판 여섯 개로 기어 다닌다"},
+	{"name": "세척 드론 편대", "cost": 700000.0, "rate": 450.0, "ctrl": false, "note": "공중에서 뿌리고 트럭에서 물을 받아 온다"},
+	{"name": "자동 세척 레일", "cost": 9.0e6, "rate": 4000.0, "ctrl": true, "note": "벽에 깔린 상설 세척선"},
+	{"name": "살수 비행선", "cost": 1.2e8, "rate": 38000.0, "ctrl": true, "note": "벽을 따라 떠다니며 비를 뿌린다"},
+	{"name": "자가세정 코팅반", "cost": 1.5e9, "rate": 350000.0, "ctrl": true, "note": "닦을 필요가 없는 유리로 바꿔 버린다"},
+]
+const ROBOT_GROWTH := 1.18
+const ROBOT_PAY := 0.5         # 로봇이 닦은 모래는 물기가 많아 반값이다
+const ROBOT_MILES := [25, 50, 100]
+# 작업조: 사람 가까이에서 눈에 보이게 닦는 로봇. [최대 몇 대, 한 대가 초당 닦는 최대 면적, 닦는 폭]
+const CREW := [[4, 3.5, 0.75], [3, 5.5, 1.15], [2, 13.0, 1.7], [3, 26.0, 2.2], [1, 85.0, 0.0], [1, 70.0, 0.0], [1, 70.0, 0.0]]
+# ── 살수 포탑: 땅에 세우면 앞쪽 유리를 알아서 닦는다. Y로 설치·회수 ──
+const TURRET_MAX := 8
+const TURRET_COST := 700.0
+const TURRET_COST_G := 2.4
+const TURRET_RATE := 3.0       # 한 대가 초당 닦는 면적
+const PRESS_COST := 2500.0     # 수압: 단계마다 속도 1.6배, 닿는 높이 +4 m
+const PRESS_COST_G := 4.0
+const PRESS_MAX := 8
+# ── 물결포: Z를 눌러 모았다가 놓으면 물결이 유리를 타고 오른다 ──
+const WAVE_COST := 2500.0
+const WAVE_CD := 14.0
+# ── 매트릭스 연구실(창문 안) ──
+const MX_COST := [200.0, 3000.0, 50000.0, 1.5e6]
+const MATRIX := [
+	{"id": "c", "name": "통", "nodes": [["압축 통 I", "통 용량 +30%"], ["압축 통 II", "통 용량 +30%"], ["압축 통 III", "통 용량 +30%"], ["호스 릴", "통 없이 어디서든 닦는 즉시 정산"]]},
+	{"id": "w", "name": "세정", "nodes": [["넓은 헤드 I", "닦는 반경 +10%"], ["넓은 헤드 II", "닦는 반경 +10%"], ["넓은 헤드 III", "닦는 반경 +10%"], ["서지 헤드", "닦는 반경 +20%"]]},
+	{"id": "s", "name": "슈트", "nodes": [["서보 보행 I", "이동·승강 +10%"], ["서보 보행 II", "이동·승강 +10%"], ["서보 보행 III", "이동·승강 +10%"], ["엑소 프레임", "이동·승강 +25%"]]},
+	{"id": "l", "name": "로봇", "nodes": [["급속 충전 I", "로봇 속도 +20%"], ["급속 충전 II", "로봇 속도 +20%"], ["급속 충전 III", "로봇 속도 +20%"], ["상시 가동", "로봇 ×1.5"]]},
+	{"id": "e", "name": "경제", "nodes": [["시장 계약 I", "단가 +10%"], ["시장 계약 II", "단가 +10%"], ["시장 계약 III", "단가 +10%"], ["리얄 거래소", "단가 +25%, 섹터 보너스 2배"]]},
+]
+# 지표면 건물. need = 누적으로 닦아야 문을 여는 면적(m²)
+const HUBS := [
+	{"id": "tools", "short": "공구상", "name": "공구상", "x": 34.0, "need": 0.0},
+	{"id": "garage", "short": "정비소", "name": "장비 정비소", "x": 78.0, "need": 60.0},
+	{"id": "office", "short": "사무소", "name": "감독 사무소", "x": 114.0, "need": 150.0},
+	{"id": "glass", "short": "유리", "name": "유리 공방", "x": 188.0, "need": 400.0},
+	{"id": "robots", "short": "로봇", "name": "로봇 공방", "x": 150.0, "need": 1500.0},
+	{"id": "n_tools", "shop": "tools", "short": "북 공구상", "name": "북벽 공구상", "x": 40.0, "need": 0.0, "side": -1},
+	{"id": "n_garage", "shop": "garage", "short": "북 정비소", "name": "북벽 정비소", "x": 84.0, "need": 60.0, "side": -1},
+	{"id": "n_robots", "shop": "robots", "short": "북 로봇", "name": "북벽 로봇 공방", "x": 128.0, "need": 1500.0, "side": -1},
+]
+# 벽에 뚫린 창문. 곤돌라나 부츠로 올라가 E로 들어간다
+const WINDOWS := [
+	{"id": "matrix", "name": "매트릭스 연구실", "x": 55.0, "y": 22.0},
+	{"id": "boots", "name": "부츠 연구실", "x": 125.0, "y": 62.0},
+	{"id": "ctrl", "name": "관제실", "x": 215.0, "y": 140.0},
+]
+
+# 하루: 시간대마다 하나씩 좋은 점이 있다
+const DAY_HOUR := 36.0         # 낮 한 시간이 실제 몇 초인가. 밤은 1.5배 빨리 간다
+const PHASES := [
+	{"name": "아침", "note": "이슬이 맺혀 닦는 폭 +10%"},
+	{"name": "낮", "note": "태양열로 용해로 속도 +30%"},
+	{"name": "저녁", "note": "노을빛에 황금 얼룩이 두 배 자주 보인다"},
+	{"name": "밤", "note": "야간 수당: 손으로 닦은 값 +25%, 로봇 속도 +30%"},
+]
+# ── 저장되는 상태 ──
+var tod := 8.0               # 게임 속 시각(0~24시)
+var money := 0.0
+var earned := 0.0
+var cleaned := 0.0           # 내가 닦은 누적 면적(자동 포함)
+var hand_cleaned := 0.0      # 손으로 닦은 누적 면적(건물 개방 기준)
+var carried := 0.0           # 통에 든, 아직 정산 안 한 면적
+var carried_v := 0.0         # 같은 모래의 값(높이·콤보·러시 배율을 곱한 면적)
+var flying := 0.0            # 던져서 날아가는 캡슐에 든 면적
+var flying_v := 0.0
+var cart_lv := 0
+var has_caps := false
+var has_glide := false
+var furn := 0                # 용해로 단계
+var kiln := false
+var stock := 0.0             # 용해로에 쌓인 모래
+var medals := 0
+var perks := {"r": 0, "combo": 0, "gold": 0, "rush": 0, "pay": 0, "l": 0}
+var found: Array = []        # 찾은 분실물 번호
+var contracts_done := 0
+var cart_pos := Vector2(70.0, 113.0)
+var cart_yaw := 0.0
+var tool := 0
+var has_gondola := false
+var cable := 0
+var winch := 0
+var has_boots := false
+var ctrl_visited := false
+var robots: Array = [0, 0, 0, 0, 0, 0, 0]
+var mx := {"c": 0, "w": 0, "s": 0, "l": 0, "e": 0}   # 갈래별 넣은 기금
+var front_0 := BASE_COLS      # 로봇 본대가 출발한 열
+var front_n := 0             # 본대가 끝낸 열 수(front_0부터 이어진다)
+var turret_n := 0            # 가진 포탑 수
+var turrets: Array = []      # 세워 둔 포탑 [{x, z}]
+var press := 0               # 수압 단계
+var has_wave := false
+var flag := {}               # 작업 깃발 {x, y, side}. 비어 있으면 작업조가 사람을 따라다닌다
+var shift := 0               # 새 교대+ 횟수
+var col_prog := 0.0          # 현재 열에서 로봇이 닦은 면적
+var hand := {}               # 전선보다 앞에서 끝낸 섹터 k → true
+var partial := {}            # 닦는 중인 섹터 k → PackedByteArray(1600)
+var partial_n := {}          # k → 닦인 칸 수
+var hand_n := {}             # k → 그중 사람이 닦은 칸 수(섹터 보너스 몫)
+var map_on := true
+var gondola_x := 20.0
+var gondola_y := 0.0
+var gondola_side := 1        # 1 남쪽 벽, -1 북쪽 벽
+var truck_x := 12.0
+var truck_side := 1
+var secs_done := 0
+var _hubs_seen := {}
+var play_sec := 0.0
+var won := false
+
+# ── 설정(진행 저장과 따로 보관) ──
+var cursor_mode := true      # 커서로 조준하고 방향키·오른쪽 버튼으로 시점을 돌린다(원격 접속에서도 됨)
+var quality := 1             # 1 높음, 0 가볍게
+var fov := 72.0
+var sound_on := true
+var music_on := true
+var vol_music := 0.7
+var vol_fx := 1.0
+var nick := ""
+var suit := 0
+var last_ip := ""
+
+func save_settings() -> void:
+	var c := ConfigFile.new()
+	c.set_value("ui", "cursor_mode", cursor_mode)
+	c.set_value("ui", "quality", quality)
+	c.set_value("ui", "fov", fov)
+	c.set_value("ui", "sound", sound_on)
+	c.set_value("ui", "music", music_on)
+	c.set_value("ui", "map", map_on)
+	c.set_value("ui", "vol_music", vol_music)
+	c.set_value("ui", "vol_fx", vol_fx)
+	c.set_value("me", "nick", nick)
+	c.set_value("me", "suit", suit)
+	c.set_value("me", "last_ip", last_ip)
+	c.save("user://settings.cfg")
+
+func load_settings() -> void:
+	var c := ConfigFile.new()
+	if not OS.get_cmdline_user_args().has("--fresh") and c.load("user://settings.cfg") == OK:
+		cursor_mode = bool(c.get_value("ui", "cursor_mode", true))
+		quality = int(c.get_value("ui", "quality", 1))
+		fov = clampf(float(c.get_value("ui", "fov", 72.0)), 50.0, 95.0)
+		sound_on = bool(c.get_value("ui", "sound", true))
+		music_on = bool(c.get_value("ui", "music", true))
+		map_on = bool(c.get_value("ui", "map", true))
+		vol_music = clampf(float(c.get_value("ui", "vol_music", 0.7)), 0.0, 1.0)
+		vol_fx = clampf(float(c.get_value("ui", "vol_fx", 1.0)), 0.0, 1.0)
+		nick = str(c.get_value("me", "nick", "")).left(12)
+		suit = clampi(int(c.get_value("me", "suit", 0)), 0, 3)
+		last_ip = str(c.get_value("me", "last_ip", ""))
+
+# ── 파생 값 ──
+var rate_ema := 0.0
+var income_ema := 0.0        # 초당 수입
+var _frame_m2 := 0.0
+var _earned_prev := 0.0
+# 손맛 배율(저장하지 않는다)
+var combo := 1.0
+var _combo_idle := 0.0
+var rush := 0.0              # 남은 러시 시간
+var storm := 0.0             # 남은 모래폭풍 시간
+var caps_cd := 0.0
+var wave_cd := 0.0
+var crew_rate := 0.0         # 작업조가 실제로 닦는 속도
+var turret_rate := 0.0
+var team := false            # 15 m 안에서 동료가 함께 닦고 있다
+var furn_flow := 0.0         # 지금 굽는 속도
+
+func _ready() -> void:
+	_setup_input()
+	load_settings()
+	load_game()
+
+func _setup_input() -> void:
+	var acts := {
+		"fwd": [KEY_W], "back": [KEY_S], "left": [KEY_A], "right": [KEY_D],
+		"look_up": [KEY_UP], "look_down": [KEY_DOWN], "look_left": [KEY_LEFT], "look_right": [KEY_RIGHT],
+		"interact": [KEY_E], "boots": [KEY_F], "truck": [KEY_T], "jump": [KEY_SPACE], "run": [KEY_SHIFT], "help": [KEY_H],
+		"mouse_mode": [KEY_M], "quality": [KEY_G],
+		"gondola": [KEY_R], "cart": [KEY_C], "capsule": [KEY_Q], "accept": [KEY_V], "mute": [KEY_N], "music": [KEY_B], "turret": [KEY_Y], "surge": [KEY_Z], "flag": [KEY_J], "map": [KEY_TAB], "menu": [KEY_P], "wave": [KEY_X],
+	}
+	for a in acts:
+		if not InputMap.has_action(a):
+			InputMap.add_action(a)
+		for k in acts[a]:
+			var ev := InputEventKey.new()
+			ev.physical_keycode = k
+			InputMap.action_add_event(a, ev)
+			var ev2 := InputEventKey.new()   # 원격 접속 프로그램이 물리 키 값을 안 넘길 때를 대비
+			ev2.keycode = k
+			InputMap.action_add_event(a, ev2)
+	if not InputMap.has_action("wipe"):
+		InputMap.add_action("wipe")
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("wipe", mb)
+
+# ── 하루 ──
+func phase() -> int:
+	if tod >= 5.5 and tod < 10.0:
+		return 0
+	if tod >= 10.0 and tod < 16.5:
+		return 1
+	if tod >= 16.5 and tod < 19.5:
+		return 2
+	return 3
+
+func _advance_day(dt: float) -> void:
+	tod = fposmod(tod + dt / DAY_HOUR * (1.5 if phase() == 3 else 1.0), 24.0)
+
+# ── 경제 계산 ──
+func mx_level(id: String) -> int:
+	var f: float = mx[id]
+	var l := 0
+	var acc := 0.0
+	while l < 4 and f >= acc + MX_COST[l]:
+		acc += MX_COST[l]
+		l += 1
+	return l
+
+func mx_need(id: String) -> float:   # 다음 칸까지 남은 기금. 다 열렸으면 0
+	var f: float = mx[id]
+	var acc := 0.0
+	for l in 4:
+		if f < acc + MX_COST[l]:
+			return acc + MX_COST[l] - f
+		acc += MX_COST[l]
+	return 0.0
+
+func brush_r() -> float:
+	var l := mx_level("w")
+	return TOOLS[tool]["r"] * (1.0 + 0.1 * mini(3, l)) * (1.2 if l >= 4 else 1.0) * (1.0 + 0.08 * perks["r"]) * (1.25 if rush > 0.0 else 1.0) * (1.1 if phase() == 0 else 1.0)
+
+func cap() -> float:
+	return TOOLS[tool]["cap"] * pow(1.3, mini(3, mx_level("c"))) * (1.5 if cart_lv >= 2 else 1.0)
+
+func auto_settle() -> bool:
+	return mx_level("c") >= 4
+
+func speed_mult() -> float:
+	var l := mx_level("s")
+	return (1.0 + 0.1 * mini(3, l)) * (1.25 if l >= 4 else 1.0)
+
+func winch_mult() -> float:
+	return pow(1.5, winch) * speed_mult()
+
+func pay() -> float:
+	var l := mx_level("e")
+	return 1.5 * (1.0 + 0.5 * shift) * (1.0 + 0.1 * mini(3, l)) * (1.25 if l >= 4 else 1.0) * (1.0 + 0.1 * perks["pay"]) * (1.0 + FIND_PAY * found.size())
+
+# 높은 유리일수록 값이 비싸다: 200 m마다 +100%
+func height_mult(y: float) -> float:
+	return 1.0 + max(0.0, y) / 200.0
+
+func combo_max() -> float:
+	return 2.0 + 0.5 * perks["combo"]
+
+func hand_mult(y: float, side := 1) -> float:
+	return height_mult(y) * (NORTH_PAY if side < 0 else 1.0) * combo * (3.0 if rush > 0.0 else 1.0) * (2.0 if storm > 0.0 else 1.0) * (1.25 if phase() == 3 else 1.0) * (1.2 if team else 1.0)
+
+func keep_combo(dt: float, wiping: bool, hold := false) -> void:
+	if wiping:
+		_combo_idle = 0.0
+		combo = min(combo_max(), combo + dt * 0.13)
+	elif not hold:
+		_combo_idle += dt
+		if _combo_idle > 2.5:
+			combo = max(1.0, combo - dt * 0.35)
+
+func start_rush() -> void:
+	rush = 12.0 + 5.0 * perks["rush"]
+
+# ── 유리 공방 ──
+func furn_rate() -> float:
+	return FURN_RATE * pow(FURN_RATE_G, furn - 1) if furn > 0 else 0.0
+
+func furn_speed() -> float:   # 지금 실제로 굽는 속도
+	return furn_rate() * (1.3 if phase() == 1 else 1.0)
+
+func furn_cost() -> float:
+	return ceil(FURN_COST * pow(FURN_COST_G, furn))
+
+func furn_cap() -> float:
+	return furn_rate() * 240.0
+
+func glass_mult() -> float:   # 모래로 팔 때 대비 유리 값
+	return 5.0 if kiln else 2.5
+
+func _to_furnace(v: float) -> void:
+	if furn > 0 and not Net.client:
+		stock = min(furn_cap(), stock + v)
+
+func gain(m: float) -> void:
+	if Net.client:   # 돈은 방장이 계산한다
+		return
+	money += m
+	earned += m
+
+# ── 특성 ──
+func perk_cost(p: Dictionary) -> int:
+	return int(p["cost"]) + int(perks[p["id"]])
+
+func buy_perk(p: Dictionary) -> void:
+	var c := perk_cost(p)
+	if medals >= c and perks[p["id"]] < p["max"]:
+		medals -= c
+		perks[p["id"]] += 1
+
+func contract_reward() -> float:
+	return ceil(40.0 + income_ema * 50.0 + earned * 0.015)
+
+# ── 다음 목표: 가장 싼 살 것 하나와 다음에 문 여는 건물 ──
+func next_goals() -> Array:
+	var c: Array = []
+	if tool < TOOLS.size() - 1:
+		c.append([TOOLS[tool + 1]["name"], TOOLS[tool + 1]["cost"]])
+	if hub_open("garage"):
+		if not has_gondola:
+			c.append(["곤돌라", GONDOLA_COST])
+		elif cable < CABLE.size() - 1:
+			c.append(["케이블 %d m" % int(CABLE[cable + 1]), CABLE_COST[cable]])
+		if cart_lv < CART.size():
+			c.append([CART[cart_lv]["name"], CART[cart_lv]["cost"]])
+		if not has_caps:
+			c.append(["정산 캡슐", CAPS_COST])
+		if not has_glide:
+			c.append(["활공 날개", GLIDE_COST])
+	if hub_open("glass") and furn < 2:
+		c.append(["용해로 Lv.%d" % (furn + 1), furn_cost()])
+	if hub_open("robots") and robots[0] == 0:
+		c.append([ROBOTS[0]["name"], ROBOTS[0]["cost"]])
+	if hub_open("garage") and turret_n < 2:
+		c.append(["살수 포탑", turret_cost()])
+	if tool >= 2 and not has_wave:
+		c.append(["물결포", WAVE_COST])
+	if cable >= 2 and not has_boots:
+		c.append(["흡착 부츠", BOOTS_COST])
+	c.sort_custom(func(a, b): return a[1] < b[1])
+	var out: Array = []
+	if not c.is_empty():
+		out.append({"name": c[0][0], "have": money, "need": c[0][1], "unit": "리얄"})
+	for h in HUBS:
+		if hand_cleaned < h["need"]:
+			out.append({"name": h["name"] + " 개점", "have": hand_cleaned, "need": h["need"], "unit": "m²"})
+			break
+	return out
+
+func turret_cost() -> float:
+	return ceil(TURRET_COST * pow(TURRET_COST_G, turret_n))
+
+func turret_each() -> float:
+	return TURRET_RATE * pow(1.6, press)
+
+func turret_top() -> float:
+	return 14.0 + 4.0 * press
+
+func press_cost() -> float:
+	return ceil(PRESS_COST * pow(PRESS_COST_G, press))
+
+func sector_bonus() -> float:
+	return SEC_AREA * pay() * 0.15 * (2.0 if mx_level("e") >= 4 else 1.0)
+
+func robot_mult(n: int) -> float:
+	var m := 1.0
+	for k in ROBOT_MILES:
+		if n >= k:
+			m *= 2.0
+	return m
+
+func robot_cost(i: int) -> float:
+	return ceil(ROBOTS[i]["cost"] * pow(ROBOT_GROWTH, robots[i]))
+
+func auto_mult() -> float:
+	var l := mx_level("l")
+	return (1.0 + 0.2 * mini(3, l)) * (1.5 if l >= 4 else 1.0) * (1.0 + 0.25 * perks["l"])
+
+func robot_each(i: int) -> float:
+	return ROBOTS[i]["rate"] * robot_mult(robots[i]) * auto_mult()
+
+func robot_weather() -> float:   # 폭풍이면 절반, 밤이면 +30%
+	return (0.5 if storm > 0.0 else 1.0) * (1.3 if phase() == 3 else 1.0)
+
+func auto_rate() -> float:
+	var r := 0.0
+	for i in ROBOTS.size():
+		r += robots[i] * robot_each(i)
+	return r
+
+func hub_open(id: String) -> bool:
+	for h in HUBS:
+		if h["id"] == id:
+			return hand_cleaned >= h["need"]
+	return false
+
+func max_height() -> float:
+	return CABLE[cable]
+
+# ── 진행도 ──
+func sec_key(x: float, y: float, side := 1) -> int:
+	return col_of(x, side) * SROWS + int(floor(y / SEC))
+
+func col_of(x: float, side: int) -> int:
+	return int(floor(x / SEC)) if side > 0 else COLS - 1 - int(floor(x / SEC))
+
+func col_x(c: int) -> float:      # 열의 서쪽 끝 x
+	return (c if c < WCOLS else COLS - 1 - c) * SEC
+
+func col_side(c: int) -> int:
+	return 1 if c < WCOLS else -1
+
+func in_front(c: int) -> bool:    # 본대가 지나간 열인가
+	return posmod(c - front_0, COLS) < front_n
+
+func is_clean(k: int) -> bool:
+	return in_front(k / SROWS) or hand.has(k)
+
+func area_done() -> float:
+	var a := front_n * COL_AREA + col_prog + hand.size() * SEC_AREA
+	for k in partial_n:
+		a += partial_n[k] * CELL_AREA
+	return min(GOAL, a)
+
+func front_at() -> Array:         # 본대가 지금 있는 곳 [x, 벽]
+	var c := (front_0 + mini(front_n, COLS - 1)) % COLS
+	var f := clampf(col_prog / COL_AREA, 0.0, 1.0) * SEC
+	return [col_x(c) + (f if c < WCOLS else SEC - f), col_side(c)]
+
+# 본대가 닦은 구간을 벽별 x 범위로: [남쪽 벽, 남쪽 벽(한 바퀴 돌아온 몫), 북쪽 벽]
+func front_ranges() -> Array:
+	var f := clampf(col_prog / COL_AREA, 0.0, 1.0)
+	var e := front_0 + front_n + f
+	var a := Vector2(front_0 * SEC, minf(e, WCOLS) * SEC)
+	var n := Vector2.ZERO
+	if e > WCOLS:
+		n = Vector2((COLS - minf(e, COLS)) * SEC, LINE_LEN)
+	var b := Vector2.ZERO
+	if e > COLS:
+		b = Vector2(0.0, (e - COLS) * SEC)
+	return [a, b, n]
+
+func side_done(side: int) -> float:   # 벽 하나의 진행도 0~1
+	var a := 0.0
+	for r in front_ranges().slice(0, 2) if side > 0 else front_ranges().slice(2, 3):
+		a += maxf(0.0, r.y - r.x) * WALL_H
+	for k in hand:
+		if (k / SROWS < WCOLS) == (side > 0):
+			a += SEC_AREA
+	for k in partial_n:
+		if (k / SROWS < WCOLS) == (side > 0):
+			a += partial_n[k] * CELL_AREA
+	return minf(1.0, a / (LINE_LEN * WALL_H))
+
+# 열 c에서 아직 안 닦인 면적
+func _col_dirty(c: int) -> float:
+	var a := COL_AREA
+	for r in SROWS:
+		var k := c * SROWS + r
+		if hand.has(k):
+			a -= SEC_AREA
+		elif partial_n.has(k):
+			a -= partial_n[k] * CELL_AREA
+	return a
+
+signal column_passed(c: int)
+
+func _process(dt: float) -> void:
+	play_sec += dt
+	_advance_day(dt)
+	rush = max(0.0, rush - dt)
+	storm = max(0.0, storm - dt)
+	caps_cd = max(0.0, caps_cd - dt)
+	wave_cd = max(0.0, wave_cd - dt)
+	team = Net.active and Net.teamwork()
+	for h in HUBS:
+		if not _hubs_seen.has(h["id"]) and hand_cleaned >= h["need"]:
+			_hubs_seen[h["id"]] = true
+			if play_sec > 1.0:
+				hub_opened.emit(h)
+	if Net.client:   # 나머지는 방장이 계산해 보내 준다
+		_frame_m2 = 0.0
+		return
+	# 로봇 본대: 작업조(robots.gd가 유리 위에서 실제로 움직이며 닦는다)가 맡고 남은 몫을 먼 곳에서 열 단위로 닦는다
+	var rate := maxf(0.0, auto_rate() * robot_weather() - crew_rate)
+	if rate > 0.0 and area_done() < GOAL:
+		var budget := rate * dt
+		var got := budget
+		var guard := 0
+		while budget > 0.0 and guard < 4000 and front_n < COLS:
+			guard += 1
+			var fc := (front_0 + front_n) % COLS
+			var need := _col_dirty(fc) - col_prog
+			if budget >= need:
+				budget -= max(need, 0.0)
+				_pass_column(fc)
+				front_n += 1
+				col_prog = 0.0
+			else:
+				col_prog += budget
+				budget = 0.0
+		got -= budget
+		cleaned += got
+		gain(got * pay() * ROBOT_PAY)
+		_to_furnace(got * ROBOT_PAY)
+		_frame_m2 += got
+	# 용해로: 정산한 모래를 유리로 구워 차액을 번다
+	furn_flow = 0.0
+	if stock > 0.0 and dt > 0.0:
+		var use: float = min(stock, furn_speed() * dt)
+		stock -= use
+		furn_flow = use / dt
+		gain(use * pay() * (glass_mult() - 1.0))
+	if income_ema == 0.0 and _earned_prev == 0.0:
+		_earned_prev = earned
+	income_ema += ((earned - _earned_prev) / max(dt, 0.001) - income_ema) * min(1.0, dt * 0.05)
+	_earned_prev = earned
+	rate_ema += (_frame_m2 / max(dt, 0.001) - rate_ema) * min(1.0, dt * 1.6)
+	_frame_m2 = 0.0
+	if not won and area_done() >= GOAL - 1.0:
+		won = true
+		toast.emit("170 km 두 장벽, 전부 닦았습니다. 작업 시간 %s. 감독 사무소에서 새 교대+를 시작할 수 있습니다" % clock(play_sec), true)
+
+func _pass_column(c: int) -> void:
+	for r in SROWS:
+		var k := c * SROWS + r
+		hand.erase(k)
+		hand_n.erase(k)
+		partial.erase(k)
+		partial_n.erase(k)
+	column_passed.emit(c)
+
+# 손으로 닦은 면적을 반영한다(월드가 호출). y는 닦은 높이
+func add_manual(m2: float, y := 0.0, side := 1) -> void:
+	if m2 <= 0.0:
+		return
+	cleaned += m2
+	hand_cleaned += m2
+	_frame_m2 += m2
+	var v := m2 * hand_mult(y, side)
+	if auto_settle():
+		sell(v)
+	else:
+		carried += m2
+		carried_v += v
+
+# 물결포: 통을 거치지 않고 바로 정산한다. 번 돈을 돌려준다
+func add_wave(m2: float, y: float, side: int) -> float:
+	if m2 <= 0.0:
+		return 0.0
+	cleaned += m2
+	hand_cleaned += m2
+	_frame_m2 += m2
+	return sell(m2 * hand_mult(y, side))
+
+# 작업조·포탑이 닦은 면적(방장만)
+func add_robot(m2: float, mult: float) -> void:
+	cleaned += m2
+	_frame_m2 += m2
+	gain(m2 * pay() * mult)
+	_to_furnace(m2 * mult)
+
+# 트럭에 붓는다. 번 돈을 돌려준다
+func settle(amount: float) -> float:
+	var t: float = min(carried, amount)
+	if t <= 0.0:
+		return 0.0
+	var v: float = carried_v * t / carried
+	carried -= t
+	carried_v -= v
+	if carried < 1e-6:
+		carried = 0.0
+		carried_v = 0.0
+	return sell(v)
+
+func sell(v: float) -> float:
+	if Net.client:
+		Net.sell(v)
+	else:
+		gain(v * pay())
+		_to_furnace(v)
+	return v * pay()
+
+# 동료가 닦은 면적(방장만)
+func add_remote(m2: float) -> void:
+	cleaned += m2
+	hand_cleaned += m2
+	_frame_m2 += m2
+
+func complete_sector(k: int, by_robot := false) -> void:
+	hand[k] = true
+	partial.erase(k)
+	partial_n.erase(k)
+	if by_robot:   # 로봇이 마무리해도 사람이 닦은 몫만큼은 보너스를 준다
+		var part: float = float(hand_n.get(k, 0)) / SEC_CELLS
+		hand_n.erase(k)
+		var hb := 0.0
+		if part > 0.02:
+			hb = sector_bonus() * part * height_mult((k % SROWS) * SEC) * (NORTH_PAY if k / SROWS >= WCOLS else 1.0)
+			gain(hb)
+		sector_done.emit(k, hb)
+		return
+	secs_done += 1
+	hand_n.erase(k)
+	var b := sector_bonus() * height_mult((k % SROWS) * SEC) * (NORTH_PAY if k / SROWS >= WCOLS else 1.0)
+	gain(b)
+	sector_done.emit(k, b)
+
+# ── 사기: 참가자는 방장에게 주문을 넣고, 방장이 돈을 치른다 ──
+func order(kind: String, i := 0) -> void:
+	if Net.client:
+		Net.order(kind, i)
+	else:
+		do_order(kind, i, Net.my_name())
+
+func do_order(kind: String, i: int, who: String) -> void:
+	var what := ""
+	match kind:
+		"tool":
+			if i > tool and i < TOOLS.size() and spend(TOOLS[i]["cost"]):
+				tool = i
+				what = TOOLS[i]["name"]
+		"gondola":
+			if hub_open("garage") and not has_gondola and spend(GONDOLA_COST):
+				has_gondola = true
+				what = "곤돌라"
+				upgraded.emit("gondola")
+		"cable":
+			if has_gondola and cable < CABLE.size() - 1 and spend(CABLE_COST[cable]):
+				cable += 1
+				what = "케이블 %d m" % int(CABLE[cable])
+		"winch":
+			if has_gondola and winch < 3 and spend(WINCH_COST[winch]):
+				winch += 1
+				what = "윈치 모터 Lv.%d" % winch
+		"cart":
+			if cart_lv < CART.size() and spend(CART[cart_lv]["cost"]):
+				cart_lv += 1
+				what = CART[cart_lv - 1]["name"]
+				if cart_lv == 1:
+					upgraded.emit("cart")
+		"caps":
+			if not has_caps and spend(CAPS_COST):
+				has_caps = true
+				what = "정산 캡슐"
+		"glide":
+			if not has_glide and spend(GLIDE_COST):
+				has_glide = true
+				what = "활공 날개"
+		"boots":
+			if not has_boots and spend(BOOTS_COST):
+				has_boots = true
+				what = "흡착 부츠"
+		"furn":
+			if furn < FURN_MAX and spend(furn_cost()):
+				furn += 1
+				what = "용해로 Lv.%d" % furn
+		"kiln":
+			if furn > 0 and not kiln and spend(KILN_COST):
+				kiln = true
+				what = "공예 유리 가마"
+		"perk":
+			if i >= 0 and i < PERKS.size():
+				var before: int = perks[PERKS[i]["id"]]
+				buy_perk(PERKS[i])
+				if perks[PERKS[i]["id"]] > before:
+					what = "특성 " + PERKS[i]["name"]
+		"turret":
+			if hub_open("garage") and turret_n < TURRET_MAX and spend(turret_cost()):
+				turret_n += 1
+				what = "살수 포탑 %d호" % turret_n
+		"press":
+			if turret_n > 0 and press < PRESS_MAX and spend(press_cost()):
+				press += 1
+				what = "수압 Lv.%d" % press
+		"wave":
+			if tool >= 2 and not has_wave and spend(WAVE_COST):
+				has_wave = true
+				what = "물결포"
+		"shift":
+			if won:
+				new_shift()
+				return
+		"robot":
+			if i >= 0 and i < ROBOTS.size() and spend(robot_cost(i)):
+				robots[i] += 1
+		"mx":
+			if i >= 0 and i < MATRIX.size():
+				var id: String = MATRIX[i]["id"]
+				var lv := mx_level(id)
+				var a: float = min(money, mx_need(id))
+				money -= a
+				mx[id] += a
+				if mx_level(id) > lv:
+					what = "%s: %s" % [MATRIX[i]["name"], MATRIX[i]["nodes"][lv][0]]
+		"find":
+			if i >= 0 and i < FINDS.size() and not found.has(i):
+				found.append(i)
+				found_one.emit(i)
+				Net.say("분실물 %d/%d · %s: %s. 단가 +4%%" % [found.size(), FINDS.size(), FINDS[i]["name"], FINDS[i]["line"]], true, "find")
+	if what != "" and Net.active and Net.peers.size() > 1:
+		Net.say("%s 님이 %s 구매" % [who, what], false)
+
+# ── 함께하기: 주고받는 상태 ──
+func upgrades() -> Dictionary:
+	return {"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "cart_lv": cart_lv, "has_caps": has_caps, "has_glide": has_glide, "has_boots": has_boots,
+		"furn": furn, "kiln": kiln, "medals": medals, "contracts_done": contracts_done, "perks": perks.duplicate(), "robots": robots.duplicate(), "mx": mx.duplicate(), "found": found.duplicate(),
+		"turret_n": turret_n, "turrets": turrets.duplicate(true), "press": press, "has_wave": has_wave, "flag": flag.duplicate(), "shift": shift, "front_0": front_0, "won": won}
+
+func apply_upgrades(u: Dictionary) -> void:
+	var g0 := has_gondola
+	var c0 := cart_lv
+	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won"]:
+		if u.has(k):
+			set(k, u[k])
+	for i in u.get("found", []):
+		if not found.has(i):
+			found.append(i)
+			found_one.emit(i)
+	if has_gondola and not g0:
+		upgraded.emit("gondola")
+	if cart_lv > 0 and c0 == 0:
+		upgraded.emit("cart")
+
+func net_vals() -> PackedFloat64Array:
+	return PackedFloat64Array([money, earned, cleaned, hand_cleaned, stock, front_n, col_prog, storm, tod, income_ema, rate_ema, secs_done, furn_flow, truck_x, play_sec, truck_side, crew_rate, turret_rate])
+
+func apply_vals(v: PackedFloat64Array) -> int:   # 쓴 칸 수를 돌려준다
+	money = v[0]; earned = v[1]; cleaned = v[2]; hand_cleaned = v[3]; stock = v[4]
+	var fc := int(v[5])
+	if fc - front_n > 400:   # 한참 앞서 갔으면 열마다 훑지 않고 한 번에 지운다
+		front_n = fc
+		for d in [hand, partial, partial_n]:
+			for k in d.keys():
+				if in_front(k / SROWS):
+					d.erase(k)
+		column_passed.emit(-1)
+	while front_n < fc:
+		_pass_column((front_0 + front_n) % COLS)
+		front_n += 1
+	col_prog = v[6]; storm = v[7]; income_ema = v[9]; rate_ema = v[10]; secs_done = int(v[11]); furn_flow = v[12]; truck_x = v[13]; play_sec = v[14]; truck_side = int(v[15]); crew_rate = v[16]; turret_rate = v[17]
+	var dt := wrapf(v[8] - tod, -12.0, 12.0)
+	tod = fposmod(tod + (dt if abs(dt) > 0.2 else dt * 0.1), 24.0)
+	return 18
+
+func mark_hubs_seen() -> void:
+	for h in HUBS:
+		if hand_cleaned >= h["need"]:
+			_hubs_seen[h["id"]] = true
+
+func spend(c: float) -> bool:
+	if money + 1e-6 < c:
+		return false
+	money = max(0.0, money - c)
+	return true
+
+# ── 표기 ──
+func fmt(n: float) -> String:
+	var a: float = abs(n)
+	if a < 1.0e4:
+		if a < 100.0 and fmod(a, 1.0) > 0.0001:
+			return ("%.2f" % n) if a < 10.0 else ("%.1f" % n)
+		return _commas(int(round(n)))
+	for u in [[1.0e16, "경"], [1.0e12, "조"], [1.0e8, "억"], [1.0e4, "만"]]:
+		if a >= u[0]:
+			var x: float = n / u[0]
+			if x >= 100.0:
+				return _commas(int(round(x))) + u[1]
+			return (("%.1f" % x) if x >= 10.0 else ("%.2f" % x)) + u[1]
+	return str(n)
+
+func _commas(v: int) -> String:
+	var s := str(abs(v))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if v < 0 else "") + s + out
+
+func clock(s: float) -> String:
+	var h := int(s / 3600.0)
+	var m := int(fmod(s, 3600.0) / 60.0)
+	var x := int(fmod(s, 60.0))
+	return ("%d:%02d:%02d" % [h, m, x]) if h > 0 else ("%d:%02d" % [m, x])
+
+func dur(s: float) -> String:
+	if s <= 0.0 or is_inf(s) or is_nan(s):
+		return ""
+	var y := s / 31557600.0
+	if y >= 1.0:
+		return fmt(round(y)) + "년"
+	if s >= 86400.0:
+		return "%d일 %d시간" % [int(s / 86400.0), int(fmod(s, 86400.0) / 3600.0)]
+	if s >= 3600.0:
+		return "%d시간 %d분" % [int(s / 3600.0), int(fmod(s, 3600.0) / 60.0)]
+	if s >= 60.0:
+		return "%d분 %d초" % [int(s / 60.0), int(fmod(s, 60.0))]
+	return "%d초" % int(ceil(s))
+
+# ── 저장 ──
+var SAVE_PATH := ("user://dev_save%d.json" % OS.get_process_id()) if OS.get_cmdline_user_args().has("--autotest") or OS.get_cmdline_user_args().has("--probe") else "user://save.json"
+
+func _pack_ints(a: Array) -> Dictionary:
+	var raw := PackedInt32Array(a).to_byte_array()
+	return {"n": raw.size(), "z": Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_ZSTD)) if raw.size() > 0 else ""}
+
+func _unpack_ints(d) -> PackedInt32Array:
+	if typeof(d) != TYPE_DICTIONARY or int(d.get("n", 0)) <= 0:
+		return PackedInt32Array()
+	var raw := Marshalls.base64_to_raw(str(d["z"])).decompress(clampi(int(d["n"]), 4, 1 << 26), FileAccess.COMPRESSION_ZSTD)
+	return raw.to_int32_array()
+
+func state_dict() -> Dictionary:
+	var p := {}
+	for k in partial:
+		p[str(k)] = Marshalls.raw_to_base64(partial[k])
+	return {
+		"v": 1, "money": money, "earned": earned, "cleaned": cleaned, "hand_cleaned": hand_cleaned, "carried": carried + flying, "carried_v": carried_v + flying_v,
+		"cart_lv": cart_lv, "has_caps": has_caps, "has_glide": has_glide, "furn": furn, "kiln": kiln, "stock": stock,
+		"medals": medals, "perks": perks, "found": found, "contracts_done": contracts_done, "cart_x": cart_pos.x, "cart_z": cart_pos.y, "cart_yaw": cart_yaw,
+		"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "has_boots": has_boots, "ctrl_visited": ctrl_visited,
+		"robots": robots, "mx": mx, "front_0": front_0, "front_n": front_n, "col_prog": col_prog, "hand_z": _pack_ints(hand.keys()), "partial": p,
+		"turret_n": turret_n, "turrets": turrets, "press": press, "has_wave": has_wave, "flag": flag, "shift": shift, "gondola_side": gondola_side, "truck_side": truck_side,
+		"gondola_x": gondola_x, "gondola_y": gondola_y, "truck_x": truck_x, "secs_done": secs_done, "play_sec": play_sec, "won": won, "tod": tod,
+		"saved_at": Time.get_unix_time_from_system(),
+	}
+
+func save_game() -> void:
+	if Net.client:   # 남의 방에서는 내 저장을 건드리지 않는다
+		return
+	var d := state_dict()
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(d, "", true, true))
+
+func load_game() -> void:
+	if OS.get_cmdline_user_args().has("--fresh") or not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var d = JSON.parse_string(f.get_as_text())
+	if typeof(d) == TYPE_DICTIONARY:
+		apply_state(d)
+
+func apply_state(d: Dictionary) -> void:
+	money = float(d.get("money", 0.0)); earned = float(d.get("earned", 0.0)); cleaned = float(d.get("cleaned", 0.0))
+	hand_cleaned = float(d.get("hand_cleaned", 0.0)); carried = float(d.get("carried", 0.0))
+	carried_v = float(d.get("carried_v", carried))
+	cart_lv = clampi(int(d.get("cart_lv", 0)), 0, CART.size()); has_caps = bool(d.get("has_caps", false)); has_glide = bool(d.get("has_glide", false))
+	furn = clampi(int(d.get("furn", 0)), 0, FURN_MAX); kiln = bool(d.get("kiln", false)); stock = float(d.get("stock", 0.0))
+	medals = int(d.get("medals", 0)); contracts_done = int(d.get("contracts_done", 0))
+	var pk = d.get("perks", {})
+	for p2 in PERKS:
+		perks[p2["id"]] = clampi(int(pk.get(p2["id"], 0)), 0, p2["max"])
+	found.clear()
+	for i in d.get("found", []):
+		if int(i) >= 0 and int(i) < FINDS.size() and not found.has(int(i)):
+			found.append(int(i))
+	cart_pos = Vector2(float(d.get("cart_x", 70.0)), float(d.get("cart_z", 113.0))); cart_yaw = float(d.get("cart_yaw", 0.0))
+	tool = clampi(int(d.get("tool", 0)), 0, TOOLS.size() - 1)
+	has_gondola = bool(d.get("has_gondola", false)); cable = clampi(int(d.get("cable", 0)), 0, CABLE.size() - 1); winch = clampi(int(d.get("winch", 0)), 0, 3)
+	has_boots = bool(d.get("has_boots", false)); ctrl_visited = bool(d.get("ctrl_visited", false))
+	var rb = d.get("robots", [])
+	for i in ROBOTS.size():
+		robots[i] = int(rb[i]) if i < rb.size() else 0
+	var m = d.get("mx", {})
+	for id in mx:
+		mx[id] = float(m.get(id, 0.0))
+	col_prog = float(d.get("col_prog", 0.0))
+	if d.has("front_n"):
+		front_0 = clampi(int(d["front_0"]), 0, COLS - 1); front_n = clampi(int(d["front_n"]), 0, COLS)
+	else:   # 이전 판: 본대가 서쪽 끝에서 출발했다
+		front_n = int(d.get("front_col", 0)); front_0 = 0 if front_n > 0 or col_prog > 0.0 else BASE_COLS
+	turret_n = clampi(int(d.get("turret_n", 0)), 0, TURRET_MAX); press = clampi(int(d.get("press", 0)), 0, PRESS_MAX)
+	has_wave = bool(d.get("has_wave", false)); shift = int(d.get("shift", 0))
+	turrets = []
+	for q in d.get("turrets", []):
+		if turrets.size() < turret_n:
+			turrets.append({"x": float(q["x"]), "z": float(q["z"])})
+	flag = {}
+	var fl = d.get("flag", {})
+	if typeof(fl) == TYPE_DICTIONARY and fl.has("x"):
+		flag = {"x": float(fl["x"]), "y": float(fl["y"]), "side": int(fl["side"])}
+	gondola_side = -1 if int(d.get("gondola_side", 1)) < 0 else 1; truck_side = -1 if int(d.get("truck_side", 1)) < 0 else 1
+	hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
+	for k in d.get("hand", []):
+		hand[int(k)] = true
+	for k in _unpack_ints(d.get("hand_z", {})):
+		hand[k] = true
+	var p = d.get("partial", {})
+	for ks in p:
+		var bits: PackedByteArray = Marshalls.base64_to_raw(p[ks])
+		if bits.size() == SEC_CELLS:
+			var n := 0
+			for b in bits:
+				n += 1 if b != 0 else 0
+			partial[int(ks)] = bits
+			partial_n[int(ks)] = n
+	gondola_x = float(d.get("gondola_x", 20.0)); gondola_y = float(d.get("gondola_y", 0.0)); truck_x = float(d.get("truck_x", 12.0))
+	secs_done = int(d.get("secs_done", 0)); play_sec = float(d.get("play_sec", 0.0)); won = bool(d.get("won", false)); tod = fposmod(float(d.get("tod", 8.0)), 24.0)
+	# 자리 비운 동안의 로봇 작업(최대 3시간, 60%)
+	var away: float = min(Time.get_unix_time_from_system() - float(d.get("saved_at", 0.0)), 3.0 * 3600.0)
+	if away > 60.0 and auto_rate() > 0.0:
+		var m2 := auto_rate() * 0.6 * away
+		var cols := int(m2 / COL_AREA)
+		for i in mini(cols, COLS - front_n):
+			_pass_column((front_0 + front_n) % COLS)
+			front_n += 1
+		cleaned += m2
+		var g: float = m2 * pay() * ROBOT_PAY + min(m2 * ROBOT_PAY, furn_rate() * away) * pay() * (glass_mult() - 1.0)
+		gain(g)
+		call_deferred("emit_signal", "toast", "자리를 비운 %s 동안 로봇이 %s m²를 닦았습니다 (+%s 리얄)" % [dur(away), fmt(m2), fmt(g)], false)
+
+func reset_vars() -> void:
+	money = 0.0; earned = 0.0; cleaned = 0.0; hand_cleaned = 0.0; carried = 0.0; carried_v = 0.0; flying = 0.0; flying_v = 0.0; tool = 0
+	has_gondola = false; cable = 0; winch = 0; has_boots = false; ctrl_visited = false
+	cart_lv = 0; has_caps = false; has_glide = false; furn = 0; kiln = false; stock = 0.0; medals = 0; contracts_done = 0
+	perks = {"r": 0, "combo": 0, "gold": 0, "rush": 0, "pay": 0, "l": 0}; found = []; _hubs_seen = {}
+	combo = 1.0; rush = 0.0; storm = 0.0; caps_cd = 0.0; rate_ema = 0.0; income_ema = 0.0; _earned_prev = 0.0
+	cart_pos = Vector2(70.0, 113.0); cart_yaw = 0.0
+	robots = [0, 0, 0, 0, 0, 0, 0]; mx = {"c": 0, "w": 0, "s": 0, "l": 0, "e": 0}
+	front_0 = BASE_COLS; front_n = 0; turret_n = 0; turrets = []; press = 0; has_wave = false; flag = {}; shift = 0; gondola_side = 1; truck_side = 1
+	wave_cd = 0.0; crew_rate = 0.0; turret_rate = 0.0
+	col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
+	gondola_x = 20.0; gondola_y = 0.0; truck_x = 12.0; secs_done = 0; play_sec = 0.0; won = false; tod = 8.0
+
+# 포탑 세우기(x, 0, z) / 거두기(-1, 번호, 0). 깃발 꽂기(x, 높이, 벽) / 뽑기(-1, 0, 0)
+func place_turret(v: Vector3) -> void:
+	if Net.client:
+		Net.act("turret", v)
+	else:
+		do_turret(v)
+
+func do_turret(v: Vector3) -> void:
+	if v.x < 0.0:
+		if int(v.y) >= 0 and int(v.y) < turrets.size():
+			turrets.remove_at(int(v.y))
+			sound.emit("click")
+	elif turrets.size() < turret_n and v.x < LINE_LEN and absf(v.z) > 102.0 and absf(v.z) < 112.0:
+		turrets.append({"x": v.x, "z": v.z})
+		sound.emit("thud")
+
+func set_flag(v: Vector3) -> void:
+	if Net.client:
+		Net.act("flag", v)
+	else:
+		do_flag(v)
+
+func do_flag(v: Vector3) -> void:
+	if v.x < 0.0:
+		flag = {}
+		toast.emit("작업 깃발을 거뒀습니다. 로봇이 사람 곁으로 돌아옵니다", false)
+	else:
+		flag = {"x": clampf(v.x, 1.0, LINE_LEN - 1.0), "y": clampf(v.y, 0.0, WALL_H), "side": 1 if v.z >= 0.0 else -1}
+		toast.emit("작업 깃발을 꽂았습니다. 로봇이 이 둘레부터 닦습니다", false)
+	sound.emit("click")
+
+# 새 교대+: 유리가 다시 더러워진다. 도구·장비·특성은 그대로, 돈·로봇·용해로는 처음부터, 단가는 교대마다 +50%
+func new_shift() -> void:
+	if Net.client or not won:
+		return
+	shift += 1
+	money = 0.0; earned = 0.0; hand_cleaned = 0.0; cleaned = 0.0; carried = 0.0; carried_v = 0.0; stock = 0.0; furn = 0; kiln = false
+	robots = [0, 0, 0, 0, 0, 0, 0]; front_0 = BASE_COLS; front_n = 0; col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
+	secs_done = 0; play_sec = 2.0; won = false; flag = {}; _hubs_seen = {}; income_ema = 0.0; _earned_prev = 0.0
+	shifted.emit()
+
+func reset_game() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+	reset_vars()
+	get_tree().reload_current_scene()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_game()
