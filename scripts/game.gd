@@ -7,10 +7,11 @@ signal hub_opened(h: Dictionary)
 signal sound(name: String)
 signal upgraded(kind: String)          # 곤돌라·카트처럼 놓을 자리가 필요한 것을 처음 샀다
 signal found_one(i: int)
+signal rode(gate: int)               # 고속철을 타고 도착했다
 signal shifted                        # 새 교대+가 시작됐다
 
 # ── 월드 규격 ──
-const GOAL := 170.0e6          # 170 km × 500 m × 벽 두 장의 바깥 면
+const GOAL := 170.0e6 - 34000.0   # 170 km × 500 m × 벽 두 장의 바깥 면에서 통로 340칸을 뺀 넓이
 const LINE_LEN := 170000.0
 const WALL_H := 500.0
 const WALL_GAP := 200.0        # 두 장벽 바깥 면 사이
@@ -28,6 +29,13 @@ const COL_AREA := 5000.0       # 열 하나(10 m × 500 m)
 const WCOLS := 17000           # 벽 하나의 열 수
 const COLS := 34000            # 두 벽. 남쪽 벽을 동쪽으로 갔다가 북쪽 벽을 서쪽으로 돌아온다
 const BASE_COLS := 120         # 본대는 1.2 km 지점부터 닦는다. 그 앞은 사람과 작업조 몫
+# ── 벽을 뚫은 통로: 1 km마다 섹터 한 칸(10 m × 10 m). 카트로 도시와 건너편 벽을 오간다 ──
+const GATE_X := 235.0          # 첫 통로의 가운데
+const GATE_EVERY := 1000.0
+const GATE_N := 170
+const GATE_AREA := 34000.0     # 두 벽의 통로 340칸
+const IN_Z := 76.0             # 벽 안쪽 면. 이 사이가 도시다
+const STREET_Z := 26.0         # 도시에서 다닐 수 있는 폭의 절반(그 뒤는 건물)
 const NORTH_PAY := 1.5         # 북벽은 그늘이라 먼지가 굳어 있어 값이 비싸다
 
 # ── 공구상: 손 도구 ──
@@ -89,6 +97,10 @@ const FINDS := [
 	{"name": "옥상 물탱크", "x": 150.0, "y": 0.0, "z": 46.0, "side": -1, "line": "열쇠가 안 맞는다"},
 	{"name": "그늘에서 자란 선인장", "x": 420.0, "y": 0.0, "z": 28.0, "side": -1, "line": "햇빛을 한 번도 못 봤다"},
 	{"name": "북벽 등반대 깃발", "x": 96.0, "y": 72.0, "z": 0.7, "side": -1, "line": "엘리베이터로 올라왔다고 적혀 있다"},
+	{"name": "맥주잔 받침 도면", "x": 22.0, "y": 0.0, "z": -91.0, "line": "더 라인 최초 설계도로 추정된다"},
+	{"name": "입주 신청서 1번", "x": 212.0, "y": 0.0, "z": -88.0, "side": -1, "line": "대기 순번 9,000,001번"},
+	{"name": "노선도 초안", "x": 1160.0, "y": 0.0, "z": -91.0, "line": "직선 하나가 그려져 있다"},
+	{"name": "엘리베이터 고장 안내문", "x": 5120.0, "y": 0.0, "z": -88.0, "side": -1, "line": "'계단을 이용해 주세요' 500층"},
 ]
 const FIND_PAY := 0.04
 # ── 부츠 연구실(창문 안) ──
@@ -119,6 +131,50 @@ const PRESS_MAX := 8
 # ── 물결포: Z를 눌러 모았다가 놓으면 물결이 유리를 타고 오른다 ──
 const WAVE_COST := 2500.0
 const WAVE_CD := 14.0
+# ── 도시의 특수 상점. 통로마다 서쪽에 같은 상점가가 있다. dx는 통로에서의 거리 ──
+const CITY_SHOPS := [
+	{"id": "pub", "short": "맥줏집", "name": "두 벽 사이 호프", "dx": -175.0, "z": -23.5, "r": 8.0},
+	{"id": "hats", "short": "모자 가게", "name": "모자 사막", "dx": -130.0, "z": 23.5, "r": 7.0},
+	{"id": "stall", "short": "노점", "name": "낙타네 샤와르마", "dx": -92.0, "z": 9.6, "r": 4.6},
+	{"id": "train", "short": "고속철", "name": "고속철역", "dx": -52.0, "z": -9.8, "r": 6.0},
+]
+# 맥주: 마시면 한 단계씩 취한다. 손값이 오르지만 시야가 흔들리고 카트 시동이 안 걸린다
+const DRUNK_MAX := 5
+const DRUNK_PAY := 0.12        # 단계마다 손으로 닦은 값 +12%
+const DRUNK_SEC := 75.0        # 한 단계가 깨는 시간
+# 케그 납품: 맥줏집에서 카트에 싣고 벽 바깥 휴게소에 판다. [이름, 사는 값, 파는 값, 양조 단계를 여는 값]
+const BREW := [
+	["생맥주", 40.0, 110.0, 0.0],
+	["밀맥주", 220.0, 620.0, 4000.0],
+	["흑맥주", 1500.0, 4200.0, 40000.0],
+	["대추야자 에일", 12000.0, 34000.0, 500000.0],
+	["장벽 스타우트", 120000.0, 340000.0, 8.0e6],
+]
+const KEG_CAP := [0, 4, 6, 8, 12]   # 카트 단계별로 싣는 통 수
+# 휴게소: 통로에서 dx만큼 동쪽, 벽 바깥. m = 값 배율(멀수록 비싸다)
+const STANDS := [
+	{"dx": 60.0, "side": 1, "m": 1.0}, {"dx": 130.0, "side": -1, "m": 1.25},
+	{"dx": 480.0, "side": 1, "m": 1.6}, {"dx": 620.0, "side": -1, "m": 1.9},
+]
+# 모자: 산 것은 모두가 쓸 수 있고, 효과는 쓰고 있는 사람만 받는다. 0번은 맨머리
+const HATS := [
+	{"name": "맨머리", "cost": 0.0, "note": "바람이 잘 통한다"},
+	{"name": "안전모", "cost": 500.0, "note": "통 용량 +20%"},
+	{"name": "맥주 모자", "cost": 4000.0, "note": "취기가 두 배 오래 간다. 빨대는 장식"},
+	{"name": "카우보이모자", "cost": 20000.0, "note": "카트 속도 +20%"},
+	{"name": "선인장 모자", "cost": 120000.0, "note": "콤보가 두 배 오래 버틴다"},
+	{"name": "어항", "cost": 900000.0, "note": "물결포를 40% 빨리 다시 쏜다. 금붕어는 플라스틱"},
+	{"name": "왕관", "cost": 1.2e7, "note": "손으로 닦은 값 +15%"},
+]
+# 노점: 3분 동안 가는 음식 하나
+const FOODS := [
+	{"name": "없음", "note": ""},
+	{"name": "샤와르마", "note": "이동 속도 +25%"},
+	{"name": "민트차", "note": "콤보가 떨어지지 않는다"},
+	{"name": "팔라펠 도시락", "note": "통 용량 +50%"},
+]
+const FOOD_SEC := 180.0
+const STATIONS := [0, 1, 5, 20, 60, 120, 169]   # 고속철이 서는 통로 번호(km)
 # ── 매트릭스 연구실(창문 안) ──
 const MX_COST := [200.0, 3000.0, 50000.0, 1.5e6]
 const MATRIX := [
@@ -192,6 +248,11 @@ var press := 0               # 수압 단계
 var has_wave := false
 var flag := {}               # 작업 깃발 {x, y, side}. 비어 있으면 작업조가 사람을 따라다닌다
 var shift := 0               # 새 교대+ 횟수
+var hats := 1                # 산 모자(비트)
+var brew := 0                # 양조 단계
+var stations: Array = [0]    # 가 본 고속철역(통로 번호)
+var keg_n := 0               # 내 카트에 실은 케그
+var keg_v := 0.0             # 그 케그들의 기본 판매가 합
 var col_prog := 0.0          # 현재 열에서 로봇이 닦은 면적
 var hand := {}               # 전선보다 앞에서 끝낸 섹터 k → true
 var partial := {}            # 닦는 중인 섹터 k → PackedByteArray(1600)
@@ -219,6 +280,7 @@ var vol_fx := 1.0
 var nick := ""
 var suit := 0
 var last_ip := ""
+var hat := 0                 # 지금 쓴 모자
 
 func save_settings() -> void:
 	var c := ConfigFile.new()
@@ -232,6 +294,7 @@ func save_settings() -> void:
 	c.set_value("ui", "vol_fx", vol_fx)
 	c.set_value("me", "nick", nick)
 	c.set_value("me", "suit", suit)
+	c.set_value("me", "hat", hat)
 	c.set_value("me", "last_ip", last_ip)
 	c.save("user://settings.cfg")
 
@@ -248,6 +311,7 @@ func load_settings() -> void:
 		vol_fx = clampf(float(c.get_value("ui", "vol_fx", 1.0)), 0.0, 1.0)
 		nick = str(c.get_value("me", "nick", "")).left(12)
 		suit = clampi(int(c.get_value("me", "suit", 0)), 0, 3)
+		hat = clampi(int(c.get_value("me", "hat", 0)), 0, HATS.size() - 1)
 		last_ip = str(c.get_value("me", "last_ip", ""))
 
 # ── 파생 값 ──
@@ -264,12 +328,18 @@ var caps_cd := 0.0
 var wave_cd := 0.0
 var crew_rate := 0.0         # 작업조가 실제로 닦는 속도
 var turret_rate := 0.0
+var drunk := 0               # 취한 단계(나만)
+var drunk_t := 0.0           # 한 단계가 깰 때까지
+var food := 0                # 먹은 음식(나만)
+var food_t := 0.0
+var _sold := {}              # 휴게소별로 방금 판 양. 많이 팔면 값이 내려갔다가 돌아온다
 var team := false            # 15 m 안에서 동료가 함께 닦고 있다
 var furn_flow := 0.0         # 지금 굽는 속도
 
 func _ready() -> void:
 	_setup_input()
 	load_settings()
+	_add_gates()
 	load_game()
 
 func _setup_input() -> void:
@@ -333,14 +403,17 @@ func brush_r() -> float:
 	return TOOLS[tool]["r"] * (1.0 + 0.1 * mini(3, l)) * (1.2 if l >= 4 else 1.0) * (1.0 + 0.08 * perks["r"]) * (1.25 if rush > 0.0 else 1.0) * (1.1 if phase() == 0 else 1.0)
 
 func cap() -> float:
-	return TOOLS[tool]["cap"] * pow(1.3, mini(3, mx_level("c"))) * (1.5 if cart_lv >= 2 else 1.0)
+	return TOOLS[tool]["cap"] * pow(1.3, mini(3, mx_level("c"))) * (1.5 if cart_lv >= 2 else 1.0) * (1.2 if hat_on(1) else 1.0) * (1.5 if food == 3 else 1.0)
 
 func auto_settle() -> bool:
 	return mx_level("c") >= 4
 
 func speed_mult() -> float:
 	var l := mx_level("s")
-	return (1.0 + 0.1 * mini(3, l)) * (1.25 if l >= 4 else 1.0)
+	return (1.0 + 0.1 * mini(3, l)) * (1.25 if l >= 4 else 1.0) * (1.25 if food == 1 else 1.0)
+
+func hat_on(i: int) -> bool:   # 이 모자를 갖고 있고 쓰고 있다
+	return hat == i and hats & (1 << i) != 0
 
 func winch_mult() -> float:
 	return pow(1.5, winch) * speed_mult()
@@ -357,15 +430,15 @@ func combo_max() -> float:
 	return 2.0 + 0.5 * perks["combo"]
 
 func hand_mult(y: float, side := 1) -> float:
-	return height_mult(y) * (NORTH_PAY if side < 0 else 1.0) * combo * (3.0 if rush > 0.0 else 1.0) * (2.0 if storm > 0.0 else 1.0) * (1.25 if phase() == 3 else 1.0) * (1.2 if team else 1.0)
+	return height_mult(y) * (NORTH_PAY if side < 0 else 1.0) * combo * (3.0 if rush > 0.0 else 1.0) * (2.0 if storm > 0.0 else 1.0) * (1.25 if phase() == 3 else 1.0) * (1.2 if team else 1.0) * (1.0 + DRUNK_PAY * drunk) * (1.15 if hat_on(6) else 1.0)
 
 func keep_combo(dt: float, wiping: bool, hold := false) -> void:
 	if wiping:
 		_combo_idle = 0.0
 		combo = min(combo_max(), combo + dt * 0.13)
-	elif not hold:
+	elif not hold and food != 2:
 		_combo_idle += dt
-		if _combo_idle > 2.5:
+		if _combo_idle > (5.0 if hat_on(4) else 2.5):
 			combo = max(1.0, combo - dt * 0.35)
 
 func start_rush() -> void:
@@ -393,6 +466,8 @@ func _to_furnace(v: float) -> void:
 
 func gain(m: float) -> void:
 	if Net.client:   # 돈은 방장이 계산한다
+		return
+	if not is_finite(m):   # 무한대나 NaN이 한 번 섞이면 저장까지 망가진다
 		return
 	money += m
 	earned += m
@@ -458,6 +533,89 @@ func turret_top() -> float:
 func press_cost() -> float:
 	return ceil(PRESS_COST * pow(PRESS_COST_G, press))
 
+# ── 도시 상점 ──
+func beer_cost() -> float:
+	return ceil(12.0 + income_ema * 12.0)
+
+func soup_cost() -> float:
+	return ceil(8.0 + income_ema * 5.0)
+
+func food_cost() -> float:
+	return ceil(20.0 + income_ema * 10.0)
+
+func fare(k: int, from: int) -> float:
+	return 20.0 + 10.0 * absi(k - from)
+
+func keg_cap() -> int:
+	return KEG_CAP[cart_lv]
+
+func stand_price(gate: int, i: int) -> float:   # 휴게소가 케그 값에 곱해 주는 배율
+	var wave_v := sin(tod / 24.0 * TAU * 2.0 + gate * 1.7 + i * 2.3) * 0.18
+	return STANDS[i]["m"] * (1.0 + wave_v) * (1.3 if phase() == 3 else 1.0) * (1.0 - minf(0.55, _sold.get(gate * 4 + i, 0.0)))
+
+func sell_kegs(gate: int, i: int) -> float:
+	if keg_n < 1:
+		return 0.0
+	var v: float = floor(keg_v * stand_price(gate, i))
+	_sold[gate * 4 + i] = _sold.get(gate * 4 + i, 0.0) + 0.04 * keg_n
+	keg_n = 0
+	keg_v = 0.0
+	if Net.client:
+		Net.cash(v)
+	else:
+		gain(v)
+	return v
+
+# 방장이 돈을 치른 뒤, 주문한 사람에게만 생기는 일
+func grant(kind: String, i: int) -> void:
+	match kind:
+		"beer":
+			drunk = mini(DRUNK_MAX, drunk + 1)
+			drunk_t = DRUNK_SEC * (2.0 if hat_on(2) else 1.0)
+			sound.emit("glug")
+			toast.emit(["", "첫 잔. 손이 가벼워졌습니다", "두 잔. 유리가 조금 휘어 보입니다", "세 잔. 벽이 두 장으로… 원래 두 장이었습니다", "네 잔. 170 km가 짧게 느껴집니다", "만취. 유리가 나를 닦습니다"][drunk] + " (손값 +%d%%)" % int(DRUNK_PAY * 100.0 * drunk), true)
+		"soup":
+			drunk = 0
+			drunk_t = 0.0
+			toast.emit("해장국 한 그릇. 술이 깼습니다", false)
+		"food":
+			food = clampi(i, 1, FOODS.size() - 1)
+			food_t = FOOD_SEC
+			sound.emit("pop")
+			toast.emit("%s: 3분 동안 %s" % [FOODS[food]["name"], FOODS[food]["note"]], false)
+		"keg":
+			if keg_n >= keg_cap():   # 응답이 오기 전에 더 눌렀다: 값을 돌려받는다
+				if Net.client:
+					Net.cash(BREW[brew][1])
+				else:
+					money += BREW[brew][1]
+				return
+			keg_n += 1
+			keg_v += BREW[brew][2]
+			sound.emit("thud")
+		"hat":
+			hat = i
+			save_settings()
+		"train":
+			rode.emit(i)
+
+func _personal(dt: float) -> void:   # 취기, 음식, 휴게소 시세
+	if drunk > 0:
+		drunk_t -= dt
+		if drunk_t <= 0.0:
+			drunk -= 1
+			drunk_t = DRUNK_SEC * (2.0 if hat_on(2) else 1.0)
+			if drunk == 0:
+				toast.emit("술이 깼습니다", false)
+	if food > 0:
+		food_t -= dt
+		if food_t <= 0.0:
+			food = 0
+	for k in _sold.keys():
+		_sold[k] -= dt * 0.008
+		if _sold[k] <= 0.0:
+			_sold.erase(k)
+
 func sector_bonus() -> float:
 	return SEC_AREA * pay() * 0.15 * (2.0 if mx_level("e") >= 4 else 1.0)
 
@@ -509,6 +667,33 @@ func col_x(c: int) -> float:      # 열의 서쪽 끝 x
 func col_side(c: int) -> int:
 	return 1 if c < WCOLS else -1
 
+func gate_at(x: float) -> int:    # 가장 가까운 통로의 번호
+	return clampi(roundi((x - GATE_X) / GATE_EVERY), 0, GATE_N - 1)
+
+func gate_x(i: int) -> float:
+	return GATE_X + GATE_EVERY * i
+
+func is_gate(k: int) -> bool:
+	return k % SROWS == 0 and posmod(roundi(col_x(k / SROWS) + 5.0 - GATE_X), 1000) == 0
+
+# 통로 자리는 유리가 없으니 처음부터 닦인 칸으로 친다(목표와 진행도에서는 뺀다)
+func _add_gates() -> void:
+	for i in GATE_N:
+		for sd in [1, -1]:
+			var k := sec_key(gate_x(i), 5.0, sd)
+			partial.erase(k)
+			partial_n.erase(k)
+			if not in_front(k / SROWS):
+				hand[k] = true
+
+# 땅에서 (x, z)에 반지름 r인 것이 설 수 있는가: 벽 바깥, 서쪽 끝, 도시 거리, 통로
+func free_at(x: float, z: float, r: float) -> bool:
+	var a := absf(z)
+	if a >= FACE_Z + r or x < -1.7 - r:
+		return true
+	var g := absf(x - gate_x(gate_at(x)))
+	return a <= STREET_Z - r or (g <= 5.0 - r) or (a < IN_Z and g <= 8.0 - r)
+
 func in_front(c: int) -> bool:    # 본대가 지나간 열인가
 	return posmod(c - front_0, COLS) < front_n
 
@@ -516,10 +701,10 @@ func is_clean(k: int) -> bool:
 	return in_front(k / SROWS) or hand.has(k)
 
 func area_done() -> float:
-	var a := front_n * COL_AREA + col_prog + hand.size() * SEC_AREA
+	var a := front_n * COL_AREA + col_prog + hand.size() * SEC_AREA - GATE_AREA
 	for k in partial_n:
 		a += partial_n[k] * CELL_AREA
-	return min(GOAL, a)
+	return clampf(a, 0.0, GOAL)
 
 func front_at() -> Array:         # 본대가 지금 있는 곳 [x, 벽]
 	var c := (front_0 + mini(front_n, COLS - 1)) % COLS
@@ -540,7 +725,7 @@ func front_ranges() -> Array:
 	return [a, b, n]
 
 func side_done(side: int) -> float:   # 벽 하나의 진행도 0~1
-	var a := 0.0
+	var a := -GATE_AREA * 0.5
 	for r in front_ranges().slice(0, 2) if side > 0 else front_ranges().slice(2, 3):
 		a += maxf(0.0, r.y - r.x) * WALL_H
 	for k in hand:
@@ -549,7 +734,7 @@ func side_done(side: int) -> float:   # 벽 하나의 진행도 0~1
 	for k in partial_n:
 		if (k / SROWS < WCOLS) == (side > 0):
 			a += partial_n[k] * CELL_AREA
-	return minf(1.0, a / (LINE_LEN * WALL_H))
+	return clampf(a / (GOAL * 0.5), 0.0, 1.0)
 
 # 열 c에서 아직 안 닦인 면적
 func _col_dirty(c: int) -> float:
@@ -571,6 +756,7 @@ func _process(dt: float) -> void:
 	storm = max(0.0, storm - dt)
 	caps_cd = max(0.0, caps_cd - dt)
 	wave_cd = max(0.0, wave_cd - dt)
+	_personal(dt)
 	team = Net.active and Net.teamwork()
 	for h in HUBS:
 		if not _hubs_seen.has(h["id"]) and hand_cleaned >= h["need"]:
@@ -680,6 +866,13 @@ func sell(v: float) -> float:
 		_to_furnace(v)
 	return v * pay()
 
+# 동료와 겹쳐 닦은 만큼을 바로잡는다. diff = 방장이 센 면적 - 내 화면의 면적
+func adjust(diff: float) -> void:
+	if carried > 0.0:
+		var c := maxf(0.0, carried + diff)
+		carried_v *= c / carried
+		carried = c
+
 # 동료가 닦은 면적(방장만)
 func add_remote(m2: float) -> void:
 	cleaned += m2
@@ -712,7 +905,13 @@ func order(kind: String, i := 0) -> void:
 	else:
 		do_order(kind, i, Net.my_name())
 
-func do_order(kind: String, i: int, who: String) -> void:
+func _hand_over(by: int, kind: String, i: int) -> void:
+	if by == Net.my_id():
+		grant(kind, i)
+	else:
+		Net.grant(by, kind, i)
+
+func do_order(kind: String, i: int, who: String, by := 1) -> void:
 	var what := ""
 	match kind:
 		"tool":
@@ -776,6 +975,36 @@ func do_order(kind: String, i: int, who: String) -> void:
 			if tool >= 2 and not has_wave and spend(WAVE_COST):
 				has_wave = true
 				what = "물결포"
+		"beer":
+			if spend(beer_cost()):
+				_hand_over(by, "beer", 0)
+		"soup":
+			if spend(soup_cost()):
+				_hand_over(by, "soup", 0)
+		"food":
+			if i >= 1 and i < FOODS.size() and spend(food_cost()):
+				_hand_over(by, "food", i)
+		"keg":
+			if cart_lv > 0 and spend(BREW[brew][1]):
+				_hand_over(by, "keg", 0)
+		"brew":
+			if brew < BREW.size() - 1 and spend(BREW[brew + 1][3]):
+				brew += 1
+				what = "양조 설비: %s" % BREW[brew][0]
+		"hat":
+			if i > 0 and i < HATS.size() and hats & (1 << i) == 0 and spend(HATS[i]["cost"]):
+				hats |= 1 << i
+				what = HATS[i]["name"]
+				_hand_over(by, "hat", i)
+		"train":   # i = 도착 통로 × 1000 + 출발 통로
+			var to := i / 1000
+			var from := i % 1000
+			if to in STATIONS and from < GATE_N and to != from and spend(fare(to, from)):
+				if not stations.has(to):
+					stations.append(to)
+					medals += 1
+					Net.say("%d km역에 처음 도착했습니다. 훈장 +1" % to, true, "find")
+				_hand_over(by, "train", to)
 		"shift":
 			if won:
 				new_shift()
@@ -804,12 +1033,13 @@ func do_order(kind: String, i: int, who: String) -> void:
 func upgrades() -> Dictionary:
 	return {"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "cart_lv": cart_lv, "has_caps": has_caps, "has_glide": has_glide, "has_boots": has_boots,
 		"furn": furn, "kiln": kiln, "medals": medals, "contracts_done": contracts_done, "perks": perks.duplicate(), "robots": robots.duplicate(), "mx": mx.duplicate(), "found": found.duplicate(),
-		"turret_n": turret_n, "turrets": turrets.duplicate(true), "press": press, "has_wave": has_wave, "flag": flag.duplicate(), "shift": shift, "front_0": front_0, "won": won}
+		"turret_n": turret_n, "turrets": turrets.duplicate(true), "press": press, "has_wave": has_wave, "flag": flag.duplicate(), "shift": shift, "front_0": front_0, "won": won,
+		"hats": hats, "brew": brew, "stations": stations.duplicate()}
 
 func apply_upgrades(u: Dictionary) -> void:
 	var g0 := has_gondola
 	var c0 := cart_lv
-	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won"]:
+	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won", "hats", "brew", "stations"]:
 		if u.has(k):
 			set(k, u[k])
 	for i in u.get("found", []):
@@ -920,6 +1150,7 @@ func state_dict() -> Dictionary:
 		"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "has_boots": has_boots, "ctrl_visited": ctrl_visited,
 		"robots": robots, "mx": mx, "front_0": front_0, "front_n": front_n, "col_prog": col_prog, "hand_z": _pack_ints(hand.keys()), "partial": p,
 		"turret_n": turret_n, "turrets": turrets, "press": press, "has_wave": has_wave, "flag": flag, "shift": shift, "gondola_side": gondola_side, "truck_side": truck_side,
+		"hats": hats, "brew": brew, "stations": stations, "keg_n": keg_n, "keg_v": keg_v,
 		"gondola_x": gondola_x, "gondola_y": gondola_y, "truck_x": truck_x, "secs_done": secs_done, "play_sec": play_sec, "won": won, "tod": tod,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -982,6 +1213,12 @@ func apply_state(d: Dictionary) -> void:
 	if typeof(fl) == TYPE_DICTIONARY and fl.has("x"):
 		flag = {"x": float(fl["x"]), "y": float(fl["y"]), "side": int(fl["side"])}
 	gondola_side = -1 if int(d.get("gondola_side", 1)) < 0 else 1; truck_side = -1 if int(d.get("truck_side", 1)) < 0 else 1
+	hats = int(d.get("hats", 1)) | 1; brew = clampi(int(d.get("brew", 0)), 0, BREW.size() - 1)
+	keg_n = clampi(int(d.get("keg_n", 0)), 0, 12); keg_v = maxf(0.0, float(d.get("keg_v", 0.0)))
+	stations = [0]
+	for q in d.get("stations", []):
+		if int(q) in STATIONS and not stations.has(int(q)):
+			stations.append(int(q))
 	hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
 	for k in d.get("hand", []):
 		hand[int(k)] = true
@@ -996,6 +1233,7 @@ func apply_state(d: Dictionary) -> void:
 				n += 1 if b != 0 else 0
 			partial[int(ks)] = bits
 			partial_n[int(ks)] = n
+	_add_gates()
 	gondola_x = float(d.get("gondola_x", 20.0)); gondola_y = float(d.get("gondola_y", 0.0)); truck_x = float(d.get("truck_x", 12.0))
 	secs_done = int(d.get("secs_done", 0)); play_sec = float(d.get("play_sec", 0.0)); won = bool(d.get("won", false)); tod = fposmod(float(d.get("tod", 8.0)), 24.0)
 	# 자리 비운 동안의 로봇 작업(최대 3시간, 60%)
@@ -1021,7 +1259,8 @@ func reset_vars() -> void:
 	robots = [0, 0, 0, 0, 0, 0, 0]; mx = {"c": 0, "w": 0, "s": 0, "l": 0, "e": 0}
 	front_0 = BASE_COLS; front_n = 0; turret_n = 0; turrets = []; press = 0; has_wave = false; flag = {}; shift = 0; gondola_side = 1; truck_side = 1
 	wave_cd = 0.0; crew_rate = 0.0; turret_rate = 0.0
-	col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
+	hats = 1; brew = 0; stations = [0]; keg_n = 0; keg_v = 0.0; drunk = 0; drunk_t = 0.0; food = 0; food_t = 0.0; _sold = {}
+	col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear(); _add_gates()
 	gondola_x = 20.0; gondola_y = 0.0; truck_x = 12.0; secs_done = 0; play_sec = 0.0; won = false; tod = 8.0
 
 # 포탑 세우기(x, 0, z) / 거두기(-1, 번호, 0). 깃발 꽂기(x, 높이, 벽) / 뽑기(-1, 0, 0)
@@ -1061,7 +1300,7 @@ func new_shift() -> void:
 		return
 	shift += 1
 	money = 0.0; earned = 0.0; hand_cleaned = 0.0; cleaned = 0.0; carried = 0.0; carried_v = 0.0; stock = 0.0; furn = 0; kiln = false
-	robots = [0, 0, 0, 0, 0, 0, 0]; front_0 = BASE_COLS; front_n = 0; col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear()
+	robots = [0, 0, 0, 0, 0, 0, 0]; front_0 = BASE_COLS; front_n = 0; col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear(); _add_gates()
 	secs_done = 0; play_sec = 2.0; won = false; flag = {}; _hubs_seen = {}; income_ema = 0.0; _earned_prev = 0.0
 	shifted.emit()
 

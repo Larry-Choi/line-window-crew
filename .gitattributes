@@ -8,3 +8,8 @@
 *.wav binary
 *.ogg binary
 *.otf binary
+*.dll binary
+*.so binary
+*.dylib binary
+# 압축으로 내보낼 때 커밋 번호를 적는다(tools/sync.ps1이 처음 연결할 때 읽는다)
+tools/version.txt export-subst

@@ -61,3 +61,18 @@ save('ping',seq([N(86),N(91)],.10,.5,7))
 d=1.3; f0=90*2**(t(d)/d*2.2); save('charge',(np.sin(2*np.pi*np.cumsum(f0)/SR)+.4*np.sin(4*np.pi*np.cumsum(f0)/SR))*np.linspace(.15,1,len(t(d)))*env(len(t(d)),.05,.12)+.5*filt(noise(d),400,2400)*np.linspace(0,1,len(t(d)))**2*env(len(t(d)),.05,.12))
 d=1.6; e=np.minimum(1,t(d)/.05)*np.exp(-t(d)*2.0); save('surge',filt(noise(d),120,1500)*e+.6*filt(noise(d),1800,8000)*np.minimum(1,t(d)/.25)*np.exp(-t(d)*2.6)+.9*np.sin(2*np.pi*(70*t(d)-18*t(d)**2))*np.exp(-t(d)*4))
 save('robot',sum(a*np.sin(2*np.pi*round(f*D)*t(D)/D) for f,a in((168,1),(336,.45),(505,.3),(842,.18)))*.35*lfo(D,15,.35)+filt(noise(D),1400,7000)*.55*lfo(D,3,.5))
+# 도시: 술, 가게 종, 고속철, 거리 소음(반복)
+d=.95; g=np.zeros(int(SR*d))
+for k,(at,f) in enumerate(((.02,190),(.20,230),(.38,275),(.56,330))):
+    q=int(SR*.13); tt=np.arange(q)/SR; i=int(SR*at); g[i:i+q]+=np.sin(2*np.pi*(f*tt+900*tt**2))*np.sin(np.pi*tt/.13)**2
+save('glug',g+.10*filt(noise(d),300,1500)*env(len(g),.05,.2))
+d=1.3; save('bell',sum(a*np.sin(2*np.pi*f*t(d))*np.exp(-t(d)*k) for f,a,k in((1318,1,3.2),(2637,.45,5),(3951,.22,8),(1976,.30,4)))*np.minimum(1,t(d)/.002))
+d=3.4; e=np.exp(-((t(d)-1.5)/.62)**2); save('train',filt(noise(d),90,900)*e+.55*filt(noise(d),1200,5200)*e**2+.35*np.sin(2*np.pi*np.cumsum(230-70/(1+np.exp(-(t(d)-1.5)*6)))/SR)*e)
+D=8.0; n=int(SR*D); x=np.zeros(n)
+for v in range(46):   # 멀리서 웅성거리는 말소리: 모음 모양 띠를 가진 짧은 음절들
+    f0=rng.uniform(95,230); F=rng.choice([500,650,800,1000]); at=rng.uniform(0,D)
+    for s in range(rng.integers(3,8)):
+        L=int(SR*rng.uniform(.09,.20)); tt=np.arange(L)/SR; y=np.zeros(L)
+        for h in range(1,14): y+=np.exp(-((h*f0-F)/260)**2)*np.sin(2*np.pi*h*f0*(1+.03*np.sin(tt*9))*tt+h)
+        i=int(SR*at); idx=(i+np.arange(L))%n; np.add.at(x,idx,y*np.sin(np.pi*np.arange(L)/L)*rng.uniform(.3,1)); at+=rng.uniform(.13,.30)
+save('city',x/np.abs(x).max()+.30*filt(noise(D),120,900)/3,.6)

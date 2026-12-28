@@ -1,8 +1,8 @@
 extends Node
 ## 효과음. 한 번 나는 소리와, 상태에 따라 음량이 바뀌는 반복음.
 
-const LOOPS := ["wipe_cloth", "wipe_rubber", "wipe_spray", "wipe_motor", "wind", "cart", "winch", "sand", "robot"]
-const VOL := {"step": -20.0, "tick": -14.0, "buy": -6.0, "click": -12.0, "cash": -5.0, "full": -9.0, "horn": -12.0, "thud": -9.0, "sector": -5.0, "sparkle": -8.0, "whoosh": -9.0, "charge": -9.0, "surge": -4.0}
+const LOOPS := ["wipe_cloth", "wipe_rubber", "wipe_spray", "wipe_motor", "wind", "cart", "winch", "sand", "robot", "city"]
+const VOL := {"step": -20.0, "tick": -14.0, "buy": -6.0, "click": -12.0, "cash": -5.0, "full": -9.0, "horn": -12.0, "thud": -9.0, "sector": -5.0, "sparkle": -8.0, "whoosh": -9.0, "charge": -9.0, "surge": -4.0, "train": -7.0, "bell": -11.0, "glug": -8.0}
 var world: Node
 var _st := {}
 var _loops := {}
@@ -11,7 +11,7 @@ var _i := 0
 var _tick := 0.0
 
 func _ready() -> void:
-	for f in ["step", "tick", "buy", "click", "cash", "full", "horn", "thud", "sector", "sparkle", "whoosh", "hatch", "rush", "pop", "offer", "accept", "job", "find", "open", "phase", "join", "leave", "ping", "charge", "surge"] + LOOPS:
+	for f in ["step", "tick", "buy", "click", "cash", "full", "horn", "thud", "sector", "sparkle", "whoosh", "hatch", "rush", "pop", "offer", "accept", "job", "find", "open", "phase", "join", "leave", "ping", "charge", "surge", "glug", "bell", "train"] + LOOPS:
 		var p := "res://assets/audio/%s.wav" % f
 		if ResourceLoader.exists(p):
 			_st[f] = load(p)
@@ -75,6 +75,7 @@ func _process(dt: float) -> void:
 	var g: float = 1.0 if p.mode == 1 and p.moving > 0.1 else 0.0
 	_set_loop("winch", 0.16 * g, 1.0 + 0.1 * Game.winch, dt)
 	_set_loop("robot", 0.0 if inside else 0.15 * world.crew.noise(), 1.0, dt)
+	_set_loop("city", 0.16 if p.in_city() and not inside else 0.0, 1.0, dt)
 	_set_loop("sand", 0.36 if p.unloading else 0.0, 1.0 + 0.5 * p.unload_progress(), dt)
 	if p.unloading:
 		_tick += dt

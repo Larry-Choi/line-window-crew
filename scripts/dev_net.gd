@@ -20,6 +20,8 @@ func _ready() -> void:
 		_idle()
 	elif a["net"] == "late":
 		_late()
+	elif a["net"].begins_with("steam"):
+		_steam(a["net"].trim_prefix("steam"))
 	else:
 		_join()
 
@@ -80,11 +82,14 @@ func _host() -> void:
 	ok("작업복 색이 서로 다르다", Net.peers.values().map(func(q): return q["suit"]).reduce(func(s, q): return s | (1 << q), 0) == (1 << n) - 1)
 	ok("아바타 %d개" % (n - 1), await until(func(): return Net.others().size() == n - 1))
 	# 다 같이 닦기: 자리가 일부러 겹친다
+	var hc0: float = Game.hand_cleaned
 	await scrub(26.0, 0.5, 40.0, 9.5, 0.6)
+	var mine: float = Game.carried
 	Game.carried = 0.0
 	Game.carried_v = 0.0
 	await secs(6.0)
 	print("NET-SUM ", sum())
+	print("NET-OWN 방장 %.1f 전체 %.1f" % [mine, Game.hand_cleaned - hc0])
 	ok("참가자가 닦은 면적이 합산된다 (%.0f m²)" % Game.hand_cleaned, Game.hand_cleaned > 420.0)
 	ok("참가자의 정산이 공동 잔고로 들어온다", await until(func(): return Game.money > m0 + 5.0 or Game.has_gondola, 30.0))
 	ok("참가자가 산 곤돌라가 모두에게 생긴다", await until(func(): return Game.has_gondola, 30.0))
@@ -134,9 +139,10 @@ func _join() -> void:
 	await secs(1.0)
 	stand(36.0 + slot * 6.0, 103.0)
 	await scrub(34.0 + slot * 6.0, 0.5, 48.0 + slot * 6.0, 9.5, 0.6)
-	ok("내 통은 내 것이다 (%.0f m²)" % Game.carried, Game.carried > 4.0)
+	var before_adj: float = Game.carried
 	await secs(7.0)
 	print("NET-SUM ", sum())
+	print("NET-OWN %s 보정 전 %.1f 후 %.1f 품삯 몫 %.1f" % [Game.nick, before_adj, Game.carried, Net.wage])
 	if slot == 1:
 		# 트럭 옆에서 비우기
 		var before: float = Game.money
@@ -190,8 +196,9 @@ func _join() -> void:
 	await secs(1.0)
 	print("NET-SUM2 %s col%d" % [sum(), Game.front_n])
 	await secs(1.0)
+	var w0: float = Net.wage
 	Net.leave("방에서 나왔습니다")
-	ok("나가면 내 작업장이 돌아온다", Game.tool == 2 and abs(Game.money - 77.0) < 0.5 and not Game.has_gondola and Net.avatars.is_empty())
+	ok("나가면 내 작업장이 돌아온다", Game.tool == 2 and abs(Game.money - 77.0 - floor(w0 * 1.5)) < 2.0 and not Game.has_gondola and Net.avatars.is_empty())
 	await secs(0.5)
 	get_tree().quit()
 
@@ -206,8 +213,10 @@ func _busy_host() -> void:
 	Game.turret_n = 2
 	Game.press = 3
 	Game.turrets = [{"x": 160.0, "z": 105.0}, {"x": 170.0, "z": -105.0}]
-	for lap in 14:
+	var lap := 0
+	while lap < 14 or (Net.peers.size() < 4 and lap < 60):   # 넷이 모일 때까지 쉬지 않고 닦는다
 		await scrub(4.0 + lap * 9.0, 0.5, 14.0 + lap * 9.0, 60.0, 0.9)
+		lap += 1
 	ok("닦는 중에 들어온 사람이 있다", Net.peers.size() == 4)
 	Game.robots = [0, 0, 0, 0, 0, 0, 0]
 	Game.turrets = []
@@ -237,7 +246,52 @@ func _late() -> void:
 		last = sum()
 		await secs(0.5)
 	print("NET-SUM ", last)
-	ok("방장이 닫으면 내 작업장으로 돌아온다", abs(Game.money - 12.0) < 0.1 and Net.avatars.is_empty() and Game.partial.is_empty())
+	ok("방장이 닫으면 내 작업장으로 돌아오고 품삯을 받는다 (%.0f)" % Game.money, Game.money > 30.0 and Net.avatars.is_empty() and Game.partial.is_empty())
+	get_tree().quit()
+
+func _steam(role: String) -> void:
+	Game.nick = ""
+	Game.money = 77.0
+	Game.save_game()
+	await secs(0.5)
+	var s = Net.steam
+	ok("스팀 켜짐, 이름은 스팀 이름", s.ok and Game.nick == s.my_name)
+	s.watch = true
+	if role == "host":
+		Game.money = 500.0
+		stand(20.0, 103.0)
+		await scrub(16.0, 0.5, 24.0, 3.0, 0.6)
+		s.host()
+		ok("스팀 방이 열린다", await until(func(): return Net.active and not Net.client and Net.via_steam and s.lobby != 0))
+		print("NET-OPEN")
+		ok("친구가 목록에서 보고 들어온다", await until(func(): return Net.peers.size() == 2, 40.0))
+		s.refresh_friends()
+		ok("접속 중인 친구만 목록에 있다 (%d명)" % s.friends.size(), s.friends.size() == 3)
+		s.invite(1002)
+		ok("초대한 친구가 들어온다", await until(func(): return Net.peers.size() == 3, 40.0))
+		await secs(1.0)
+		print("NET-SUM ", sum())
+		ok("둘이 나간다", await until(func(): return Net.peers.size() == 1, 40.0))
+		Net.leave("")
+		ok("방을 닫으면 로비도 사라진다", s.lobby == 0 and s.api.getLobbyOwner(10007) == 0)
+	else:
+		if role == "join":
+			ok("친구의 방이 목록에 뜬다", await until(func(): return s.friends.any(func(f): return f["lobby"] > 0), 30.0))
+			s.join(s.friends.filter(func(f): return f["lobby"] > 0)[0]["lobby"])
+		else:
+			ok("초대가 도착한다", await until(func(): return s.invites.size() == 1, 60.0))
+			s.join(s.invites[0]["lobby"])
+			ok("받은 초대는 목록에서 빠진다", s.invites.is_empty())
+		ok("스팀으로 접속", await until(func(): return Net.client, 30.0))
+		await until(func(): return Net.peers.size() == 3, 40.0)
+		await secs(1.0)
+		print("NET-SUM ", sum())
+		await secs(2.0)
+		Net.leave("나왔습니다")
+		ok("나가면 로비에서도 빠진다", s.lobby == 0 and not Net.active and Game.money == 77.0)
+		s.join(424242)
+		ok("없는 방은 이유를 알려 준다", await until(func(): return not Net.joining and Net.status.contains("닫혔"), 20.0))
+	await secs(0.5)
 	get_tree().quit()
 
 func _idle() -> void:

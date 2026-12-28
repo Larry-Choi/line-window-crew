@@ -1,5 +1,5 @@
 extends PanelContainer
-## "함께하기" 창(P): 이름과 작업복, 방 만들기·찾기·참가, 음량.
+## "함께하기" 창(P): 이름과 작업복, 스팀 방·초대, 직접 연결, 음량.
 
 const Rig := preload("res://scripts/rig.gd")
 const INK := Color(0.07, 0.13, 0.17)
@@ -10,6 +10,7 @@ var ip_e: LineEdit
 var body: VBoxContainer
 var suits: Array = []
 var _built := ""
+var direct := false           # 직접 연결 칸을 펼쳤다
 
 func _ready() -> void:
 	var sb := StyleBoxFlat.new()
@@ -159,6 +160,7 @@ func open(on: bool) -> void:
 	if on:
 		refresh()
 	else:
+		Net.steam.watch = false
 		for e in [name_e, ip_e]:
 			if e.is_inside_tree() and e.has_focus():
 				e.release_focus()
@@ -166,40 +168,49 @@ func open(on: bool) -> void:
 func refresh() -> void:
 	_paint()
 	name_e.editable = not Net.active
+	if not name_e.has_focus() and name_e.text != Game.nick:   # 스팀 이름을 받아 왔을 때
+		name_e.text = Game.nick
+	var typing: bool = ip_e.is_inside_tree() and ip_e.has_focus()
 	if visible:
 		Net.listen(not Net.active)
 	if ip_e.get_parent():
 		ip_e.get_parent().remove_child(ip_e)
 	for c in body.get_children():
 		c.queue_free()
+	Net.steam.watch = visible and Net.steam.ok
 	if Net.joining:
 		body.add_child(_lab(Net.status, 18, true))
 		body.add_child(_btn("취소", func(): Net.leave("참가를 취소했습니다")))
 		return
 	if Net.active:
-		body.add_child(_lab(("내 방 (%d/%d명)" if not Net.client else Net.peers[1]["name"] + "의 방 (%d/%d명)") % [Net.peers.size(), Net.MAX], 18, true))
-		var names: Array = []
-		for id in Net.peers:
-			names.append(Net.peers[id]["name"] + ("(방장)" if id == 1 else ""))
-		body.add_child(_note(" · ".join(names)))
-		if not Net.client:
-			var ips: Array = Net.lan_ips()
-			body.add_child(_note("같은 와이파이·공유기: 친구 화면의 방 목록에 바로 뜹니다. 안 뜨면 이 주소를 알려 주세요: %s" % ", ".join(ips.slice(0, 3))))
-			if Net.public_ip != "":
-				body.add_child(_note("인터넷 친구: %s (공유기에 문을 자동으로 열었습니다)" % Net.public_ip))
-			else:
-				body.add_child(_note("인터넷 친구: 공유기에서 UDP %d 포트를 이 컴퓨터로 넘겨 주거나, Tailscale 같은 VPN 주소로 들어오게 하세요" % Net.PORT))
-			body.add_child(_btn("방 닫기", func(): Net.leave("방을 닫았습니다")))
-		else:
-			body.add_child(_note("진행은 방장의 저장에 남습니다. 나가면 내 작업장이 그대로 돌아옵니다"))
-			body.add_child(_btn("나가기", func(): Net.leave("방에서 나왔습니다")))
+		_in_room()
 		return
 	if Net.status != "":
 		var st := _note(Net.status)
 		st.add_theme_color_override("font_color", HIVIS)
 		body.add_child(st)
-	body.add_child(_btn("지금 작업장으로 방 만들기 (최대 %d명)" % Net.MAX, func(): Net.host_game()))
-	body.add_child(_lab("참가하기", 18, true))
+	# 스팀: 친구 초대, 공유기 설정 필요 없음
+	body.add_child(_lab("스팀 친구와", 18, true))
+	if Net.steam.ok:
+		for q in Net.steam.invites:
+			body.add_child(_btn("%s 님의 초대 수락" % q["name"], func(): Net.steam.join(q["lobby"])))
+		body.add_child(_btn("스팀으로 방 만들기 (최대 %d명)" % Net.MAX, func(): Net.steam.host()))
+		var any := false
+		for f in Net.steam.friends:
+			if f["lobby"] > 0:
+				any = true
+				body.add_child(_btn("%s의 방에 참가" % f["name"], func(): Net.steam.join(f["lobby"])))
+		if not any:
+			body.add_child(_note("친구가 방을 만들면 여기에 뜹니다. 초대를 받아도 됩니다"))
+	else:
+		body.add_child(_note(Net.steam.why))
+		body.add_child(_btn("스팀 다시 확인", func(): Net.steam.start()))
+	body.add_child(_btn("직접 연결 %s" % ("접기" if direct else "(같은 공유기, 주소 입력)"), func():
+		direct = not direct
+		refresh()))
+	if not direct:
+		return
+	body.add_child(_btn("직접 연결로 방 만들기", func(): Net.host_game()))
 	if Net.rooms.is_empty():
 		body.add_child(_note("같은 네트워크에서 방을 찾는 중입니다"))
 	for ip in Net.rooms:
@@ -209,4 +220,42 @@ func refresh() -> void:
 	h.add_theme_constant_override("separation", 8)
 	body.add_child(h)
 	h.add_child(ip_e)
+	if typing:
+		ip_e.grab_focus.call_deferred()
 	h.add_child(_btn("주소로 참가", func(): Net.join_game(ip_e.text)))
+
+func _in_room() -> void:
+	body.add_child(_lab(("내 방 (%d/%d명)" if not Net.client else Net.peers[1]["name"] + "의 방 (%d/%d명)") % [Net.peers.size(), Net.MAX], 18, true))
+	var names: Array = []
+	for id in Net.peers:
+		names.append(Net.peers[id]["name"] + ("(방장)" if id == 1 else ""))
+	body.add_child(_note(" · ".join(names)))
+	if Net.client:
+		body.add_child(_note("진행은 방장의 저장에 남습니다. 나가면 내 작업장이 그대로 돌아오고, 닦은 만큼 품삯을 받습니다"))
+		body.add_child(_btn("나가기", func(): Net.leave("방에서 나왔습니다")))
+		return
+	if Net.via_steam:
+		if Net.peers.size() < Net.MAX:
+			body.add_child(_note("친구도 스팀과 이 게임을 켜 둔 상태에서 초대하세요"))
+			var sc := ScrollContainer.new()
+			sc.custom_minimum_size = Vector2(580, minf(230.0, 46.0 * maxi(1, Net.steam.friends.size())))
+			sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			body.add_child(sc)
+			var v := VBoxContainer.new()
+			v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			v.add_theme_constant_override("separation", 5)
+			sc.add_child(v)
+			if Net.steam.friends.is_empty():
+				v.add_child(_note("접속 중인 스팀 친구가 없습니다"))
+			for f in Net.steam.friends:
+				var sent: bool = Net.steam.invited.has(f["id"])
+				v.add_child(_btn("%s   %s" % [f["name"], "초대 보냄 · 다시 보내기" if sent else ("게임 켜 둠 · 초대" if f["playing"] else "초대")], func(): Net.steam.invite(f["id"])))
+			body.add_child(_btn("스팀 창에서 초대", func(): Net.steam.overlay()))
+	else:
+		var ips: Array = Net.lan_ips()
+		body.add_child(_note("같은 와이파이·공유기: 친구 화면의 방 목록에 바로 뜹니다. 안 뜨면 이 주소를 알려 주세요: %s" % ", ".join(ips.slice(0, 3))))
+		if Net.public_ip != "":
+			body.add_child(_note("인터넷 친구: %s (공유기에 문을 자동으로 열었습니다)" % Net.public_ip))
+		else:
+			body.add_child(_note("인터넷 친구는 스팀 방을 쓰는 게 쉽습니다. 직접 연결로 하려면 공유기에서 UDP %d 포트를 이 컴퓨터로 넘겨 주세요" % Net.PORT))
+	body.add_child(_btn("방 닫기", func(): Net.leave("방을 닫았습니다")))

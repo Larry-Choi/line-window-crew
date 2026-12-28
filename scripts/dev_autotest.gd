@@ -56,7 +56,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--only="):
 			only = a.trim_prefix("--only=").split(",")
-	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone"]:
+	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone", "c_west", "c_street", "c_walk", "c_night", "c_pub", "c_hats", "c_stall", "c_train", "gate", "gate2", "c_stand", "hat", "hat2", "hat3", "hat4", "c_far", "s_pub", "s_hats", "s_train", "s_steam", "s_room", "g_cart", "g_cart2", "station_v", "map", "pubmates"]:
 		if only.is_empty() or only.has(n):
 			scenes.append(n)
 	print("renderer: ", RenderingServer.get_current_rendering_method())
@@ -240,14 +240,36 @@ func _new_stuff() -> void:
 	while Game.cart_pos.y > -112.0 and Time.get_ticks_msec() - t0 < 25000:
 		await _frames(1)
 	_ok("카트로 서쪽 끝을 돌아 북벽 도로에 닿는다 (z=%.0f)" % Game.cart_pos.y, Game.cart_pos.y <= -112.0 and p.side == -1)
-	Game.cart_pos = Vector2(-12.0, 0.0)
+	# 통로: 남벽 도로에서 곧장 북벽 도로까지. 첫 통로와 먼 통로 둘 다
+	for gx in [Game.gate_x(0), Game.gate_x(88)]:
+		Game.cart_pos = Vector2(gx + 1.0, 118.0)
+		Game.cart_yaw = 0.0
+		p.cart_v = 0.0
+		p.global_position = Vector3(gx + 1.0, 0.1, 118.0)
+		await _frames(30)   # 충돌체가 따라올 시간
+		Game.cart_pos = Vector2(gx + 1.0, 118.0)
+		t0 = Time.get_ticks_msec()
+		while Game.cart_pos.y > -112.0 and Time.get_ticks_msec() - t0 < 25000:
+			await _frames(1)
+		_ok("카트로 %.0f m 통로를 지나 북벽에 닿는다 (x=%.1f, z=%.0f, %.1f초)" % [gx, Game.cart_pos.x, Game.cart_pos.y, (Time.get_ticks_msec() - t0) / 1000.0], Game.cart_pos.y <= -112.0 and p.side == -1)
+	# 도시 차도는 달리고 건물은 막는다
+	Game.cart_pos = Vector2(-12.0, 17.5)
 	Game.cart_yaw = -PI * 0.5
-	p.cart_v = 10.0
+	p.cart_v = 0.0
+	t0 = Time.get_ticks_msec()
+	while Game.cart_pos.x < 400.0 and Time.get_ticks_msec() - t0 < 20000:
+		await _frames(1)
+	_ok("서문으로 들어가 도시 차도를 달린다 (x=%.0f)" % Game.cart_pos.x, Game.cart_pos.x >= 400.0 and p.in_city())
+	Game.cart_pos = Vector2(430.0, 17.5)
+	Game.cart_yaw = PI
+	p.cart_v = 0.0
 	t0 = Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 2500:
 		await _frames(1)
 	Input.action_release("fwd")
-	_ok("두 벽 사이로는 못 들어간다 (x=%.1f)" % Game.cart_pos.x, Game.cart_pos.x < 0.5)
+	_ok("건물은 뚫지 못한다 (z=%.1f)" % Game.cart_pos.y, Game.cart_pos.y > 20.0 and Game.cart_pos.y < 26.0)
+	p.cart_v = 0.0
+	await _city()
 	p.cart_v = 0.0
 	# 작업조: 종류마다 200초를 돌려 이름값만큼 진짜 면적이 닦이는지 본다
 	set_process(false)
@@ -315,6 +337,110 @@ func _new_stuff() -> void:
 	p._set_mode(0)
 	p.side = 1
 
+# 도시: 상점, 취기, 케그 납품, 모자, 고속철
+func _city() -> void:
+	var p = world.player
+	Game.money = 1.0e6
+	var n0 := 0
+	for i in Game.FINDS.size():
+		var f: Dictionary = Game.FINDS[i]
+		if Game.free_at(f["x"], f.get("side", 1) * (100.0 + f["z"]), 0.3) or f["y"] > 0.0:
+			n0 += 1
+	_ok("분실물은 모두 갈 수 있는 자리에 있다 (%d/%d)" % [n0, Game.FINDS.size()], n0 == Game.FINDS.size())
+	# 상점마다 문 앞에 서면 E로 열리고, 줄이 뜬다
+	for i in Game.CITY_SHOPS.size():
+		var d: Dictionary = Game.CITY_SHOPS[i]
+		p._set_mode(0)
+		stand(Game.gate_x(0) + d["dx"], d["z"] - signf(d["z"]) * 3.0 if absf(d["z"]) > 15.0 else d["z"] + signf(d["z"]) * 2.0, 0.0, 0.0)
+		await _frames(3)
+		p._interact()
+		_ok("%s가 E로 열린다 (%d줄)" % [d["name"], world.hud._items().size()], world.hud.shop_id == d["id"] and p.shop_open and world.hud._items().size() >= 4)
+		world.hud.close_all()
+	# 취기
+	Game.drunk = 0
+	Game.hat = 0
+	Game.combo = 1.0
+	Game.carried = 0.0
+	Game.carried_v = 0.0
+	Game.add_manual(1.0, 0.0)
+	var v0: float = Game.carried_v
+	Game.order("beer")
+	Game.order("beer")
+	Game.combo = 1.0
+	Game.carried_v = 0.0
+	Game.add_manual(1.0, 0.0)
+	_ok("맥주 두 잔: 손값 +24%% (%.3f)" % (Game.carried_v / v0), Game.drunk == 2 and absf(Game.carried_v / v0 - 1.24) < 0.02)
+	Game.cart_lv = 4
+	Game.cart_pos = Vector2(62.0, -17.0)
+	stand(63.0, -15.5, 0.0, 0.0)
+	await _frames(3)
+	p._interact()
+	_ok("취하면 카트 시동이 안 걸린다", p.mode == 0)
+	Game.order("soup")
+	p._interact()
+	_ok("해장국을 먹으면 걸린다", p.mode == 4 and Game.drunk == 0)
+	# 케그: 싣고 북벽 휴게소까지 가서 판다
+	p._set_mode(0)
+	_ok("카트가 맥줏집 앞에 있다", world.city.cart_at_pub())
+	for i in 15:
+		Game.order("keg")
+	var m0 := Game.money
+	_ok("케그는 실을 수 있는 만큼만 (%d통), 넘친 값은 돌려받는다" % Game.keg_n, Game.keg_n == 12 and absf(m0 - (1.0e6 - 12.0 * Game.BREW[0][1])) < 400.0)
+	p._set_mode(4)
+	var st: Dictionary = Game.STANDS[1]
+	Game.cart_pos = Vector2(Game.gate_x(0) + st["dx"], -112.0)
+	p.global_position = Vector3(Game.cart_pos.x, 0.0, Game.cart_pos.y)
+	await _frames(45)
+	p._interact()
+	_ok("북벽 휴게소에 팔면 이익이 난다 (+%.0f)" % (Game.money - m0), Game.keg_n == 0 and Game.money - m0 > 12.0 * Game.BREW[0][1])
+	var pr := Game.stand_price(0, 1)
+	Game.keg_n = 12
+	Game.keg_v = 1320.0
+	Game.sell_kegs(0, 1)
+	_ok("같은 휴게소에 몰아 팔면 시세가 내린다", Game.stand_price(0, 1) < pr)
+	Game.order("brew")
+	_ok("양조 설비 단계가 오른다", Game.brew == 1)
+	# 모자와 음식
+	var cap0 := Game.cap()
+	Game.order("hat", 1)
+	_ok("안전모: 통 +20%%", Game.hat == 1 and Game.hats & 2 != 0 and absf(Game.cap() / cap0 - 1.2) < 0.01)
+	Game.order("food", 3)
+	_ok("팔라펠: 통 +50%% (%.2f배)" % (Game.cap() / cap0), Game.cap() / cap0 > 1.6)
+	Game.food = 0
+	Game.grant("hat", 0)
+	# 고속철
+	p._set_mode(0)
+	stand(Game.gate_x(0) - 52.0, -8.0, 0.0, 0.0)
+	var md := Game.medals
+	Game.money = 1.0e6
+	Game.order("train", 20 * 1000)
+	await _frames(40)
+	_ok("고속철로 20 km역에 내린다 (x=%.0f)" % p.global_position.x, absf(p.global_position.x - Game.gate_x(20)) < 120.0 and p.in_city() and Game.medals == md + 1)
+	Game.order("train", 1 * 1000 + 20)
+	await _frames(5)
+	# 저장
+	Game.brew = 3
+	Game.hats = 0b1011
+	Game.hat = 3
+	Game.keg_n = 5
+	Game.keg_v = 900.0
+	var d1: Dictionary = JSON.parse_string(JSON.stringify(Game.state_dict()))
+	var sts := Game.stations.duplicate()
+	Game.brew = 0
+	Game.hats = 0
+	Game.stations = []
+	Game.apply_state(d1)
+	_ok("도시 진행이 저장된다", Game.brew == 3 and Game.hats == 0b1011 and Game.stations == sts)
+	Game.keg_n = 0
+	Game.keg_v = 0.0
+	Game.hat = 0
+	Game.drunk = 0
+	Game.carried = 0.0
+	Game.carried_v = 0.0
+	Game.money = 1.0e6
+	Game.gain(NAN)
+	_ok("NaN이 잔고를 망치지 않는다", Game.money == 1.0e6)
+
 var _pt := 0.0
 func _probe(dt: float) -> void:
 	_pt += dt
@@ -334,6 +460,7 @@ func _process(dt: float) -> void:
 		return
 	if idx >= 0:
 		get_viewport().get_texture().get_image().save_png(out + scenes[idx] + ".png")
+		print("SHOT %s 그리기 %d번, 삼각형 %d만" % [scenes[idx], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 10000.0)])
 		print("shot ", scenes[idx], " draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
 	idx += 1
 	if idx >= scenes.size():
@@ -812,3 +939,177 @@ func _drone() -> void:
 	stand(66.0, 117.0, 0.35, 0.26)
 	world.player._process(0.02)
 	_run(12.0)
+
+# ── 도시 ──
+func _city_base(t: float) -> void:
+	Game.reset_vars()
+	Game.tod = t
+	Game.hand_cleaned = 2000.0
+	Game.tool = 1
+	Game.cart_lv = 2
+	Game.cart_pos = Vector2(-400.0, 113.0)
+	world.hud.close_all()
+	world.hud.help.visible = false
+	world.rebuild()
+	world.day.apply()
+
+func _c_west() -> void:
+	_city_base(15.0)
+	stand(-34.0, 24.0, -1.35, 0.10)
+
+func _c_street() -> void:
+	_city_base(15.0)
+	stand(118.0, 17.0, -1.45, 0.12)
+
+func _c_walk() -> void:
+	_city_base(10.0)
+	stand(420.0, 7.5, -1.55, 0.06)
+
+func _c_night() -> void:
+	_city_base(22.0)
+	stand(300.0, 20.0, -1.75, 0.16)
+
+func _c_pub() -> void:
+	_city_base(20.5)
+	Game.keg_n = 6
+	Game.cart_pos = Vector2(66.0, -17.0)
+	Game.cart_yaw = -PI * 0.5
+	stand(52.0, -12.6, -0.35, 0.10)
+
+func _c_hats() -> void:
+	_city_base(14.0)
+	stand(98.0, 13.4, PI + 0.35, 0.08)
+
+func _c_stall() -> void:
+	_city_base(17.0)
+	stand(139.5, 15.8, 0.35, 0.02)
+
+func _c_train() -> void:
+	_city_base(11.0)
+	stand(150.0, -6.5, -1.45, 0.16)
+	world.city._tx = -20.0
+
+func _gate() -> void:
+	_city_base(15.0)
+	stand(222.0, 118.0, -0.62, 0.06)
+
+func _gate2() -> void:
+	_city_base(15.0)
+	stand(236.5, 70.0, PI, 0.05)
+
+func _c_stand() -> void:
+	_city_base(18.0)
+	Game.keg_n = 8
+	Game.keg_v = 800.0
+	stand(289.0, 113.0, PI - 0.45, 0.03)
+
+func _hat() -> void:   # 유리에 비친 모자
+	_city_base(14.0)
+	Game.hats = 127
+	Game.hat = 3
+	stand(60.0, 102.6, 0.0, -0.02)
+	for i in 8:
+		world.clean_swath(57.0, 0.4 + i * 0.4, 63.0, 0.4 + i * 0.4, 0.6)
+
+func _hat2() -> void:
+	Game.hat = 5
+
+func _hat3() -> void:
+	Game.hat = 2
+	Game.drunk = 4
+
+func _hat4() -> void:
+	Game.drunk = 0
+	Game.hat = 6
+
+func _s_pub() -> void:
+	_city_base(20.5)
+	Game.money = 5000.0
+	Game.keg_n = 2
+	Game.drunk = 1
+	Game.drunk_t = 60.0
+	Game.cart_pos = Vector2(66.0, -17.0)
+	stand(60.0, -20.5, 0.0, 0.0)
+	world.hud.open_shop("pub", "두 벽 사이 호프")
+
+func _s_hats() -> void:
+	_city_base(14.0)
+	Game.money = 25000.0
+	Game.hats = 0b11
+	Game.hat = 1
+	stand(105.0, 20.5, PI, 0.0)
+	world.hud.open_shop("hats", "모자 사막")
+
+func _s_train() -> void:
+	_city_base(14.0)
+	Game.money = 700.0
+	stand(183.0, -7.5, 0.0, 0.0)
+	world.hud.open_shop("train", "고속철역")
+
+func _s_steam() -> void:   # --fake-steam 과 함께
+	_city_base(14.0)
+	stand(60.0, 104.0, 0.0, 0.0)
+	Net.steam.refresh_friends()
+	Net.steam.invites = [{"lobby": 5, "name": "김건민"}]
+	Net.steam.friends[1]["lobby"] = 77
+	world.hud.toggle_menu()
+
+func _s_room() -> void:
+	Net.steam.host()
+	Net.steam.refresh_friends()
+
+func _pubmates() -> void:   # 모자를 쓴 동료와 케그를 실은 동료의 카트
+	world.hud.close_all()
+	_city_base(16.0)
+	Game.cart_pos = Vector2(-400.0, 113.0)
+	_mate(2, "민수", 1, func(q):
+		q.pos = Vector3(62.0, 0.0, -19.0)
+		q.yaw = -2.3
+		q.hat = 2
+		q.drunk = 3
+		q.tool = 1
+		q.cart = Vector2(70.0, -16.5)
+		q.cart_yaw = -PI * 0.5 + 0.25
+		q.kegs = 10
+		q.gond = Vector2(300.0, 0.0))
+	_mate(3, "지은", 2, func(q):
+		q.pos = Vector3(64.6, 0.0, -20.4)
+		q.yaw = -2.7
+		q.hat = 5
+		q.tool = 2
+		q.cart = Vector2(400.0, 113.0)
+		q.gond = Vector2(300.0, 0.0))
+	stand(66.0, -11.6, 0.18, -0.02)
+
+func _g_cart() -> void:   # 카트로 통로에 들어선다
+	world.hud.close_all()
+	_city_base(15.0)
+	var p = world.player
+	p._set_mode(4)
+	p._blend = 0.0
+	Game.keg_n = 8
+	Game.keg_v = 880.0
+	Game.cart_pos = Vector2(236.5, 112.0)
+	Game.cart_yaw = 0.08
+	p.look = 0.0
+	p.pitch = -0.05
+
+func _g_cart2() -> void:   # 북쪽으로 나와 도시를 가로지른다
+	Game.cart_pos = Vector2(236.0, 62.0)
+	Game.cart_yaw = -0.10
+
+func _station_v() -> void:
+	_city_base(13.0)
+	world.player._set_mode(0)
+	stand(170.0, -15.5, -0.95, 0.22)
+
+func _map() -> void:
+	world.hud.close_all()
+	Net.leave("")
+	_city_base(14.0)
+	stand(60.0, 104.0, 0.0, 0.0)
+	pass
+
+func _c_far() -> void:
+	_city_base(16.0)
+	stand(120180.0, 17.0, -1.45, 0.14)

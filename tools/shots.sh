@@ -4,6 +4,6 @@
 . "$(dirname "$0")/env.sh"
 U=~/.local/share/godot/app_userdata/"더 라인 유리창 닦이"/shots
 rm -rf "$U"; W=${1:-1280}; H=${2:-720}
-timeout ${T:-560} xvfb-run -a -s "-screen 0 ${W}x${H}x24" "$G" --path . --resolution ${W}x${H} "${@:3}" -- --autotest --fresh ${ONLY:+--only=$ONLY} > "$OUT/shots.log" 2>&1
+timeout ${T:-560} xvfb-run -a -s "-screen 0 ${W}x${H}x24" "$G" --path . --resolution ${W}x${H} "${@:3}" -- --autotest --fresh $EXTRA ${ONLY:+--only=$ONLY} > "$OUT/shots.log" 2>&1
 grep "SCRIPT ERROR\|SHADER" -A2 "$OUT/shots.log" | head
 mkdir -p "$OUT/shots"; cp "$U"/*.png "$OUT/shots/" && ls "$OUT/shots"

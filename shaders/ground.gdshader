@@ -110,18 +110,63 @@ void fragment() {
 		rough = mix(rough, 0.80, k);
 		nn = normalize(mix(nn, vec3(0.0, 1.0, 0.0) + vec3(n2 - 0.5, 0.0, 0.5 - n2) * 0.10, k));
 	}
-	// 두 장벽 사이 도시 바닥: 가운데 수로, 녹지, 보행로
-	if (abs(p.y) < 77.0 && p.x > -2.0) {
-		vec2 g = abs(fract(p / 3.0 + 0.5) - 0.5) * 3.0;
-		vec3 c2 = vec3(0.50, 0.47, 0.42) * (0.85 + 0.2 * h1(floor(p / 3.0 + 0.5)));
-		c2 *= 1.0 - 0.45 * (1.0 - smoothstep(0.02, 0.06, min(g.x, g.y)));
-		float green = step(9.0, abs(p.y)) * step(abs(p.y), 17.0) * step(0.12, abs(fract(p.x / 40.0) - 0.5) * 2.0);
-		c2 = mix(c2, mix(vec3(0.05, 0.16, 0.035), vec3(0.13, 0.28, 0.06), n2), green);
-		float canal = 1.0 - step(6.0, abs(p.y));
-		c2 = mix(c2, vec3(0.01, 0.09, 0.12), canal);
+	// 벽을 뚫은 통로와 그 앞뒤로 이어지는 길(1 km마다, 폭 9 m), 서문으로 들어가는 두 갈래 길
+	float gx = mod(p.x - 235.0 + 500.0, 1000.0) - 500.0;
+	float cross_r = (1.0 - smoothstep(4.4, 4.6, abs(gx))) * step(76.0, az) * step(az, 110.5) * step(0.0, p.x);
+	float west = (1.0 - smoothstep(4.4, 4.6, abs(az - 17.5))) * step(-19.0, p.x) * step(p.x, 0.0);
+	float lane = max(cross_r, west);
+	if (lane > 0.0) {
+		float ln = cross_r > 0.0 ? abs(gx) : abs(az - 17.5);
+		float lng = cross_r > 0.0 ? p.y : p.x;
+		vec3 rc = asphalt * (0.72 + 0.55 * n2);
+		rc = mix(rc, vec3(0.78), (1.0 - smoothstep(0.05, 0.08 + fwidth(ln), abs(ln - 3.9))) * 0.8);
+		rc = mix(rc, vec3(0.86, 0.55, 0.08), (1.0 - smoothstep(0.06, 0.09 + fwidth(ln), ln)) * step(fract(lng / 5.0), 0.5) * 0.9);
+		float k = lane * (1.0 - smoothstep(0.72, 1.15, drift) * 0.7 * step(100.0, az + west * 100.0));
+		col = mix(col, rc, k);
+		rough = mix(rough, 0.80, k);
+		nn = normalize(mix(nn, vec3(0.0, 1.0, 0.0) + vec3(n2 - 0.5, 0.0, 0.5 - n2) * 0.10, k));
+	}
+	// 두 장벽 사이 도시 바닥: 가운데 수로, 산책로, 차도, 인도. 수로 다리는 100 m마다, 통로 앞은 네거리
+	if (az < 76.0 && p.x > 0.0) {
+		float bx = abs(mod(p.x - 35.0 + 50.0, 100.0) - 50.0);
+		float cross_c = 1.0 - step(4.5, abs(gx));
+		vec2 g = abs(fract(p / 1.5 + 0.5) - 0.5) * 1.5;
+		float px = max(fwidth(p.x), fwidth(p.y));
+		float joint = (1.0 - smoothstep(0.012, 0.03 + px, min(g.x, g.y))) * clamp(0.10 / max(px, 0.0001), 0.0, 1.0);
+		vec2 tid = floor(p / 1.5 + 0.5);
+		// 산책로: 따뜻한 돌바닥에 무늬
+		vec3 c2 = mix(vec3(0.52, 0.45, 0.37), vec3(0.60, 0.53, 0.45), h1(tid));
+		c2 = mix(c2, vec3(0.40, 0.24, 0.17), step(0.5, fract((tid.x + tid.y) * 0.125)) * step(fract((tid.x - tid.y) * 0.125), 0.13) * 0.8);
+		float r2 = 0.62;
+		float road2 = step(12.9, az) * step(az, 22.1);
+		if (road2 > 0.5 || cross_c > 0.5) {
+			float l = road2 > 0.5 ? abs(az - 17.5) : abs(gx);
+			float lng = road2 > 0.5 ? p.x : p.y;
+			c2 = vec3(0.115, 0.115, 0.125) * (0.75 + 0.5 * n2);
+			float both = road2 * cross_c;
+			c2 = mix(c2, vec3(0.80), (1.0 - smoothstep(0.05, 0.08 + px, abs(l - 4.1))) * 0.75 * (1.0 - both));
+			c2 = mix(c2, vec3(0.86, 0.55, 0.08), (1.0 - smoothstep(0.05, 0.08 + px, l)) * step(fract(lng / 6.0), 0.5) * 0.85 * (1.0 - both));
+			// 건널목
+			float zb = step(abs(abs(gx) - 6.6), 1.4) * road2 * step(0.5, fract(p.y / 1.1));
+			zb = max(zb, step(abs(bx - 0.0), 1.6) * road2 * step(0.5, fract(p.y / 1.1)) * (1.0 - cross_c));
+			c2 = mix(c2, vec3(0.78), zb * 0.85);
+			r2 = 0.55;
+			joint = 0.0;
+		}
+		// 연석과 화단
+		float curb = (1.0 - smoothstep(0.10, 0.16, abs(az - 12.7))) + (1.0 - smoothstep(0.10, 0.16, abs(az - 22.3)));
+		c2 = mix(c2, vec3(0.62, 0.60, 0.56), clamp(curb, 0.0, 1.0) * (1.0 - cross_c));
+		float bed = step(abs(az - 9.4), 0.95) * step(0.38, abs(fract(p.x / 14.0) - 0.5) * 2.0) * (1.0 - cross_c) * step(5.0, bx);
+		c2 = mix(c2, mix(vec3(0.05, 0.13, 0.03), vec3(0.14, 0.27, 0.06), n2), bed);
+		c2 *= 1.0 - joint * 0.5 * (1.0 - bed);
+		float canal = step(az, 5.0) * step(5.0, bx) * (1.0 - cross_c);
+		vec2 wv = p * 0.09 + vec2(TIME * 0.018, TIME * 0.011);
+		float w1 = texture(noise_tex, wv).g - 0.5;
+		float w2 = texture(noise_tex, wv.yx * 1.7 - TIME * 0.02).g - 0.5;
+		c2 = mix(c2, vec3(0.012, 0.085, 0.105), canal);
 		col = c2;
-		rough = mix(0.8, 0.06, canal);
-		nn = normalize(vec3((n2 - 0.5) * 0.05 * canal, 1.0, (n1 - 0.5) * 0.05 * canal));
+		rough = mix(r2, 0.05, canal);
+		nn = normalize(vec3(w1 * 0.16 * canal + (n2 - 0.5) * 0.05 * (1.0 - canal), 1.0, w2 * 0.16 * canal));
 	}
 	ALBEDO = col;
 	ROUGHNESS = rough;

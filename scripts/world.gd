@@ -40,6 +40,8 @@ var _smap_dirty := false
 var _smap_t := 0.0
 var _done_fx: Array = []      # 방금 끝나 반짝이는 섹터 [k, 남은 시간]
 var crew: Node                # 로봇 작업조와 포탑
+var city: Node3D              # 두 벽 사이의 도시와 통로, 상점가
+var _mull_at := Vector3(-1, -1, 0)
 var side := 1                 # 카메라가 있는 쪽 벽
 var _tex_dirty := {}
 var _sec_quad: QuadMesh
@@ -94,7 +96,6 @@ func _ready() -> void:
 	_build_mirror()
 	_build_ground()
 	_build_walls()
-	_build_city()
 	_build_hubs()
 	_build_desert_props()
 	_build_windows_and_rooms()
@@ -125,6 +126,9 @@ func _ready() -> void:
 	crew = load("res://scripts/robots.gd").new()
 	crew.world = self
 	add_child(crew)
+	city = load("res://scripts/city.gd").new()
+	city.world = self
+	add_child(city)
 	sfx = load("res://scripts/sfx.gd").new()
 	sfx.world = self
 	var mus: Node = load("res://scripts/music.gd").new()
@@ -414,14 +418,14 @@ func _build_walls() -> void:
 	day.glows.append([inner, "night"])
 	for s in [1.0, -1.0]:
 		var w := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(Game.LINE_LEN, Game.WALL_H, Game.WALL_T)
-		w.mesh = bm
+		w.mesh = _holed_plane(FZ * s, s, Game.LINE_LEN, Game.WALL_H)
 		w.material_override = south_mat if s > 0.0 else north_mat
-		w.position = Vector3(Game.LINE_LEN * 0.5, Game.WALL_H * 0.5, cz * s)
 		w.layers = L_NOREFL
 		add_child(w)
-		collider(w, bm.size, Vector3.ZERO)
+		var top := Game.WALL_H - Game.SEC
+		collider(self, Vector3(Game.LINE_LEN, top, Game.WALL_T), Vector3(Game.LINE_LEN * 0.5, Game.SEC + top * 0.5, cz * s))
+		for seg in wall_segments():
+			collider(self, Vector3(seg.y - seg.x, Game.SEC, Game.WALL_T), Vector3((seg.x + seg.y) * 0.5, Game.SEC * 0.5, cz * s))
 		big_box(self, Vector3(Game.LINE_LEN, 2.4, Game.WALL_T + 1.6), Vector3(Game.LINE_LEN * 0.5, Game.WALL_H + 1.2, cz * s), cap, L_NOREFL)
 		# 서쪽 끝 마감과 불빛
 		big_box(self, Vector3(1.6, Game.WALL_H + 2.4, Game.WALL_T + 1.0), Vector3(-0.8, Game.WALL_H * 0.5 + 1.2, cz * s), cap, L_NOREFL)
@@ -431,27 +435,52 @@ func _build_walls() -> void:
 			big_box(self, Vector3(0.3, 0.5, Game.WALL_T - 5.0), Vector3(-1.7, 15.0 * i + 10.0, cz * s), lk.pbr(Color(0.30, 0.25, 0.20), 0.5, 0.7), L_NOREFL)
 		# 안쪽 면: 테라스 도시
 		var iz: float = (FZ - Game.WALL_T) * s
-		big_box(self, Vector3(6000.0, Game.WALL_H - 2.0, 0.5), Vector3(3000.0, Game.WALL_H * 0.5, iz - s * 0.26), inner, L_NOREFL)
+		var iw := MeshInstance3D.new()
+		iw.mesh = _holed_plane(iz - s * 0.4, -s, Game.LINE_LEN, Game.WALL_H - 1.0)
+		iw.material_override = inner
+		iw.layers = L_NOREFL
+		add_child(iw)
 	# 가까운 곳에만 놓는 진짜 창틀
 	var mm := lk.pbr(Color(0.20, 0.165, 0.13), 0.5, 0.55)
 	mull_v = _multi(Vector3(0.075, Game.WALL_H, 0.11), 81, mm)
-	mull_h = _multi(Vector3(200.0, 0.075, 0.12), 49, mm)
+	mull_h = _multi(Vector3(200.0, 0.075, 0.12), 53, mm)
 	for i in 81:
 		mull_v.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3((i - 40) * 2.5, Game.WALL_H * 0.5, 0.0)))
 	for i in 49:
 		mull_h.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(0.0, (i - 24) * 2.5, 0.0)))
-	# 두 벽 사이(도시)는 막아 둔다
-	collider(self, Vector3(0.6, 520.0, 156.0), Vector3(1.5, 260.0, 0.0))
-	var fen := lk.pbr(Color(0.86, 0.87, 0.86), 0.5)
-	for i in 38:
-		lk.box(self, Vector3(0.14, 2.6, 3.7), Vector3(1.4, 1.3, -74.0 + i * 4.0), fen if i % 2 else lk.pbr(HIVIS, 0.5), 0.03)
-	for z in [-40.0, 40.0]:
-		lk.box(self, Vector3(0.2, 3.0, 22.0), Vector3(1.0, 4.6, z), lk.pbr(INK, 0.5), 0.05)
-		sign_text(self, "입주 예정", Vector3(0.88, 5.2, z), -90.0, 0.0085)
-		sign_text(self, "날짜 미정", Vector3(0.88, 3.9, z), -90.0, 0.0060, Color(1.0, 0.75, 0.3))
-	# 벽 아래 턱
+	# 벽 아래 턱: 통로 앞에서 끊긴다
+	var sill := _multi(Vector3.ONE, 2 * (Game.GATE_N + 1), lk.pbr(Color(0.42, 0.38, 0.33), 0.85))
+	var n := 0
 	for sd in [1.0, -1.0]:
-		big_box(self, Vector3(4000.0, 0.35, 0.5), Vector3(2000.0, 0.1, sd * (FZ + 0.2)), lk.pbr(Color(0.42, 0.38, 0.33), 0.85), L_NOREFL)
+		for seg in wall_segments():
+			sill.multimesh.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(seg.y - seg.x, 0.35, 0.5)), Vector3((seg.x + seg.y) * 0.5, 0.1, sd * (FZ + 0.2))))
+			n += 1
+
+# 벽 아래쪽(높이 10 m까지)이 막혀 있는 구간들: 통로 사이사이
+func wall_segments() -> Array:
+	var out: Array = []
+	var a := 0.0
+	for g in Game.GATE_N:
+		out.append(Vector2(a, Game.gate_x(g) - 5.0))
+		a = Game.gate_x(g) + 5.0
+	out.append(Vector2(a, Game.LINE_LEN))
+	return out
+
+# 통로가 뚫린 벽면 한 장. 위쪽은 통짜, 아래 10 m는 구간마다. 셰이더가 월드 좌표로 그려 이음매가 없다
+func _holed_plane(z: float, face: float, x1: float, y1: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quads: Array = [Rect2(0.0, Game.SEC, x1, y1 - Game.SEC)]
+	for seg in wall_segments():
+		if seg.x < x1:
+			quads.append(Rect2(seg.x, 0.0, minf(seg.y, x1) - seg.x, Game.SEC + 0.02))
+	for q in quads:
+		var c := [Vector3(q.position.x, q.position.y, z), Vector3(q.end.x, q.position.y, z), Vector3(q.end.x, q.end.y, z), Vector3(q.position.x, q.end.y, z)]
+		for t in ([0, 2, 1, 0, 3, 2] if face > 0.0 else [0, 1, 2, 0, 2, 3]):
+			st.set_normal(Vector3(0, 0, face))
+			st.set_uv(Vector2((c[t].x - q.position.x) / q.size.x, 1.0 - (c[t].y - q.position.y) / q.size.y))
+			st.add_vertex(c[t])
+	return st.commit()
 
 func _multi(size: Vector3, n: int, m: Material) -> MultiMeshInstance3D:
 	var mi := MultiMeshInstance3D.new()
@@ -468,41 +497,6 @@ func _multi(size: Vector3, n: int, m: Material) -> MultiMeshInstance3D:
 	mi.extra_cull_margin = 200.0
 	add_child(mi)
 	return mi
-
-# ── 두 장벽 사이의 도시 ──
-func _build_city() -> void:
-	var city := Node3D.new()
-	add_child(city)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	var kinds := ["A", "D", "E", "F", "G", "H", "B", "E"]
-	for side in [1.0, -1.0]:
-		var x := 26.0
-		for i in 16:
-			var k: String = kinds[(i * 3 + (1 if side > 0.0 else 4)) % 8]
-			var s := 9.0
-			lk.model("town/building_%s_withoutBase.gltf" % k, city, Vector3(x, -0.9, side * 32.0), s, 180.0 if side > 0.0 else 0.0)
-			x += 21.0 + rng.randf() * 3.0
-	for i in 26:
-		lk.palm(city, Vector3(8.0 + i * 13.0, 0.0, (13.0 if i % 2 == 0 else -13.0)), rng.randf_range(7.5, 11.0), 100 + i)
-	for i in 12:
-		lk.model("town/streetlight.gltf", city, Vector3(14.0 + i * 28.0, 0.0, 19.5), 6.0, 0.0)
-		lk.model("town/streetlight.gltf", city, Vector3(28.0 + i * 28.0, 0.0, -19.5), 6.0, 180.0)
-	# 구름다리
-	var br := shader_mat(CITY)
-	day.glows.append([br, "night"])
-	var deck := lk.pbr(Color(0.50, 0.47, 0.43), 0.8)
-	for i in 26:
-		var bx := 60.0 + i * 34.0 + rng.randf() * 18.0
-		var by := 58.0 + rng.randf() * 400.0
-		var th := 8.0 if i % 3 else 16.0
-		var wd := 14.0 + rng.randf() * 16.0
-		big_box(city, Vector3(wd, th, 151.0), Vector3(bx, by, 0.0), br)
-		big_box(city, Vector3(wd + 2.0, 0.8, 151.0), Vector3(bx, by + th * 0.5 + 0.4, 0.0), deck)
-		if by < 240.0:
-			for j in 5:
-				lk.palm(city, Vector3(bx + rng.randf_range(-5.0, 5.0), by + th * 0.5 + 0.8, -50.0 + j * 25.0), 7.0, 300 + i * 7 + j)
-	lk.set_layer(city, L_NOREFL)
 
 # ── 지표면 건물 ──
 func _build_hubs() -> void:
@@ -925,7 +919,14 @@ func make_cart() -> Dictionary:
 		day.add_light(hl, 7.0)
 	d["speed"] = sign_text(c, "0", Vector3(0.32, 1.092, -0.762), 0.0, 0.00078, Color(0.75, 0.97, 1.0))
 	d["speed"].rotation.x = -0.35
+	d["kegs"] = []
+	for i in 12:   # 짐칸은 물탱크 자리라 지붕에 싣는다
+		d["kegs"].append(lk.keg(c, Vector3(-0.42 + (i % 3) * 0.42, 2.09, 0.56 - (i / 3) * 0.35), 0.74))
 	return d
+
+func show_kegs(d: Dictionary, n: int) -> void:
+	for i in 12:
+		d["kegs"][i].visible = i < n
 
 func place_cart(d: Dictionary, at: Vector2, yaw: float, steer: float, prev: Vector2) -> void:
 	d["node"].position = Vector3(at.x, 0.0, at.y)
@@ -1277,6 +1278,7 @@ func clean_brush(px: float, py: float, r: float, sd := 1) -> float:
 	var got := mark(px, py, r, sd)
 	if got > 0.0:
 		Game.add_manual(got, py, sd)
+		Net.claim(got)
 		Net.stroke(px, py, r, r, sd, 0)
 	if events:
 		events.on_wipe(px, py, r, got, true, sd)
@@ -1335,6 +1337,36 @@ func near_hub(p: Vector3) -> Dictionary:
 			return h["data"]
 	return {}
 
+# 가까운 창틀을 옮긴다. 통로 앞에서는 세로 틀은 10 m 위에서 시작하고 가로 틀은 양쪽으로 나뉜다
+func _place_mullions(f: Vector3) -> void:
+	var at := Vector3(maxf(100.0, snappedf(f.x, 2.5)), clampf(snappedf(f.y, 2.5), 60.0, Game.WALL_H - 60.0), side)
+	if at == _mull_at:
+		return
+	_mull_at = at
+	mull_v.position = Vector3(at.x, 0.0, side * (FZ + 0.05))
+	mull_h.position = Vector3(at.x, at.y, side * (FZ + 0.05))
+	var gx := Game.gate_x(Game.gate_at(at.x))
+	var h := Game.WALL_H
+	for i in 81:
+		var x := (i - 40) * 2.5
+		var cut: bool = absf(at.x + x - gx) < 4.9
+		var y0 := Game.SEC if cut else 0.0
+		mull_v.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1.0, (h - y0) / h, 1.0)), Vector3(x, (h + y0) * 0.5, 0.0)))
+	var extra := 49
+	for i in 49:
+		var y := (i - 24) * 2.5
+		var tf := Transform3D(Basis.IDENTITY, Vector3(0.0, y, 0.0))
+		if at.y + y < 9.9 and absf(gx - at.x) < 105.0:   # 통로 왼쪽과 오른쪽
+			var l := gx - 5.0 - (at.x - 100.0)
+			var r := at.x + 100.0 - (gx + 5.0)
+			tf = Transform3D(Basis.from_scale(Vector3(maxf(0.0001, l / 200.0), 1.0, 1.0)), Vector3(-100.0 + l * 0.5, y, 0.0))
+			if extra < 53:
+				mull_h.multimesh.set_instance_transform(extra, Transform3D(Basis.from_scale(Vector3(maxf(0.0001, r / 200.0), 1.0, 1.0)), Vector3(100.0 - r * 0.5, y, 0.0)))
+				extra += 1
+		mull_h.multimesh.set_instance_transform(i, tf)
+	for i in range(extra, 53):
+		mull_h.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3.ZERO))
+
 # ── 부르기: 너무 멀면 가까이 옮겨 놓고 거기서부터 달려온다 ──
 func call_truck(x: float, sd: int) -> void:
 	Net.call_truck(x, sd)
@@ -1357,6 +1389,11 @@ func call_gondola(x: float, y: float, sd: int) -> void:
 
 func call_cart(at: Vector2) -> void:
 	cart_call = at
+	if absf(at.y) < FZ and absf(Game.cart_pos.y) < 24.0 and at.y * Game.cart_pos.y > 0.0 and Game.cart_pos.distance_to(at) < 80.0:
+		return
+	if absf(at.y) < FZ or absf(Game.cart_pos.y) < FZ:   # 도시로 부르거나 도시에서 부르면 같은 길 위에 옮겨 놓고 온다
+		Game.cart_pos = Vector2(at.x + (55.0 if at.x < 70.0 or Game.cart_pos.x > at.x else -55.0), at.y)
+		return
 	if Game.cart_pos.distance_to(at) > 160.0 or signf(at.y) != signf(Game.cart_pos.y):
 		var from_w: bool = Game.cart_pos.x < at.x and at.x > 170.0
 		Game.cart_pos = Vector2(at.x + (-150.0 if from_w else 150.0), signf(at.y) * (FZ + 13.0))
@@ -1402,6 +1439,7 @@ func _update_vehicles(dt: float) -> void:
 			Game.cart_pos = Game.cart_pos.move_toward(cart_call, min(34.0, 3.0 + to.length() * 2.2) * dt)
 	place_cart(_cart, Game.cart_pos, Game.cart_yaw, player.steer if player.mode == 4 else 0.0, _cart_prev)
 	_cart_prev = Game.cart_pos
+	show_kegs(_cart, Game.keg_n)
 	cart.get_node("Tag").visible = player.mode in [0, 1, 2] and Game.cart_pos.y * player.side > 0.0 and player.feet().distance_to(cart.position) > 9.0
 	_cart["speed"].text = "%d" % int(abs(player.cart_v) * 3.6)
 	var ro: bool = player.mode == 4 and player.rolling
@@ -1473,9 +1511,9 @@ func _process(dt: float) -> void:
 			dunes.position = Vector3(sx, 0.0, 200.0 * side)
 			dunes.material_override.set_shader_parameter("center", Vector2(sx, 200.0 * side))
 		mountains.position.x = f.x - 6000.0
-		mull_v.position = Vector3(maxf(100.0, snappedf(f.x, 2.5)), 0.0, side * (FZ + 0.05))
-		mull_h.position = Vector3(maxf(100.0, snappedf(f.x, 2.5)), clampf(snappedf(f.y, 2.5), 60.0, Game.WALL_H - 60.0), side * (FZ + 0.05))
+		_place_mullions(f)
 		haze.global_position = Vector3(f.x - 20.0, 2.5, side * (FZ + 38.0))
+	city.update(f, dt)
 	_update_vehicles(dt)
 	player.rig.update(dt, player.cam.global_transform, _cart["parts"]["wheel"])
 	# 정산 트럭은 부른 곳으로 달려간다
@@ -1505,7 +1543,7 @@ func _process(dt: float) -> void:
 		var d: Dictionary = h["data"]
 		var dist: float = Vector2(f.x - h["pos"].x, f.z - h["pos"].z).length()
 		var open: bool = Game.hub_open(d["id"])
-		var show: bool = not inside and dist > 13.0 and dist < 220.0 and h["data"].get("side", 1) == side and (open or d["id"] == next_id)
+		var show: bool = not inside and dist > 13.0 and dist < 220.0 and absf(f.z) > FZ and h["data"].get("side", 1) == side and (open or d["id"] == next_id)
 		if show and cam:
 			var v: Vector3 = h["pos"] - cam.global_position
 			var br := atan2(v.x, v.z)

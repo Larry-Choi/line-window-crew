@@ -626,3 +626,98 @@ func wave(hw: float) -> Node3D:
 		var u2 := rng.randf_range(-0.95, 0.95)
 		ball(g, rng.randf_range(0.08, 0.16), Vector3(u2 * hw, rng.randf_range(-1.9, -0.5), 0.34), foam, Vector3(1.8, 0.6, 0.5))
 	return g
+
+# ── 모자. 원점이 정수리, 머리 반지름 약 0.30 m에 맞춘 크기 ──
+func torus(parent: Node, r_in: float, r_out: float, pos: Vector3, m: Material, axis := Vector3.UP, scl := Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r_in
+	tm.outer_radius = r_out
+	tm.rings = 32
+	tm.ring_segments = 14
+	mi.mesh = tm
+	mi.material_override = m
+	mi.transform = Transform3D(_basis_y(axis) * Basis.from_scale(scl), pos)
+	parent.add_child(mi)
+	return mi
+
+func beer_mat() -> StandardMaterial3D:
+	return pbr(Color(0.95, 0.52, 0.06), 0.12, 0.0, 0.55)
+
+func hat(i: int) -> Node3D:
+	var g := Node3D.new()
+	match i:
+		1:   # 안전모
+			var y := pbr(Color(0.98, 0.72, 0.05), 0.28)
+			ball(g, 0.36, Vector3(0, -0.04, 0), y, Vector3(1.0, 0.80, 1.08))
+			cyl(g, 0.43, 0.035, Vector3(0, -0.08, 0.05), y, Vector3.UP, 0.40, 36)
+			for x in [-0.11, 0.0, 0.11]:
+				box(g, Vector3(0.05, 0.05, 0.56), Vector3(x, 0.225 - absf(x) * 0.18, 0.0), y, 0.02)
+			box(g, Vector3(0.18, 0.10, 0.03), Vector3(0, 0.05, 0.385), pbr(HIVIS, 0.4), 0.01)
+		2:   # 맥주 모자: 양옆 잔과 빨대
+			var r := pbr(Color(0.78, 0.09, 0.06), 0.35)
+			ball(g, 0.35, Vector3(0, -0.04, 0), r, Vector3(1.0, 0.72, 1.05))
+			cyl(g, 0.41, 0.03, Vector3(0, -0.07, 0.04), r, Vector3.UP, 0.39, 36)
+			for s in [-1.0, 1.0]:
+				cyl(g, 0.105, 0.24, Vector3(0.43 * s, 0.10, 0.0), beer_mat(), Vector3.UP, 0.115, 20)
+				cyl(g, 0.118, 0.05, Vector3(0.43 * s, 0.235, 0.0), pbr(Color(0.98, 0.97, 0.93), 0.7))
+				torus(g, 0.045, 0.072, Vector3(0.43 * s, 0.10, 0.12), pbr(Color(0.85, 0.90, 0.92), 0.1), Vector3.RIGHT)
+				rod(g, Vector3(0.43 * s, 0.28, 0.02), Vector3(0.30 * s, 0.30, 0.26), 0.014, pbr(Color(0.95, 0.95, 0.95), 0.4))
+				rod(g, Vector3(0.30 * s, 0.30, 0.26), Vector3(0.10 * s, -0.24, 0.40), 0.014, pbr(Color(0.95, 0.95, 0.95), 0.4))
+		3:   # 카우보이모자
+			var b := pbr(Color(0.42, 0.24, 0.11), 0.85)
+			cyl(g, 0.31, 0.30, Vector3(0, 0.08, 0), b, Vector3.UP, 0.25, 32)
+			ball(g, 0.25, Vector3(0, 0.23, 0), b, Vector3(1.0, 0.36, 1.05))
+			torus(g, 0.27, 0.335, Vector3(0, -0.03, 0), pbr(Color(0.12, 0.08, 0.05), 0.6), Vector3.UP, Vector3(1, 1.0, 1))
+			ball(g, 0.60, Vector3(0, -0.075, 0), b, Vector3(1.0, 0.045, 0.86))
+			for s in [-1.0, 1.0]:
+				var w := ball(g, 0.30, Vector3(0.50 * s, 0.02, 0), b, Vector3(0.34, 0.10, 1.35))
+				w.rotation.z = 0.75 * s
+		4:   # 선인장
+			var gr := pbr(Color(0.16, 0.42, 0.16), 0.7)
+			cyl(g, 0.24, 0.14, Vector3(0, 0.02, 0), pbr(Color(0.70, 0.32, 0.16), 0.8), Vector3.UP, 0.29, 28)
+			cyl(g, 0.105, 0.42, Vector3(0, 0.28, 0), gr, Vector3.UP, 0.10, 18)
+			ball(g, 0.10, Vector3(0, 0.49, 0), gr)
+			for s in [-1.0, 1.0]:
+				rod(g, Vector3(0, 0.24 + 0.06 * s, 0), Vector3(0.20 * s, 0.26 + 0.06 * s, 0), 0.055, gr)
+				rod(g, Vector3(0.20 * s, 0.25 + 0.06 * s, 0), Vector3(0.20 * s, 0.42 + 0.05 * s, 0), 0.055, gr)
+				ball(g, 0.055, Vector3(0.20 * s, 0.42 + 0.05 * s, 0), gr)
+			ball(g, 0.05, Vector3(0.03, 0.59, 0), pbr(Color(0.95, 0.25, 0.50), 0.5, 0.0, 0.3))
+		5:   # 어항
+			var gl := StandardMaterial3D.new()
+			gl.albedo_color = Color(0.55, 0.85, 0.95, 0.20)
+			gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gl.roughness = 0.03
+			gl.metallic_specular = 0.9
+			ball(g, 0.55, Vector3(0, -0.20, 0), gl)
+			torus(g, 0.30, 0.38, Vector3(0, -0.66, 0), pbr(STEEL, 0.25, 0.9))
+			var f := pbr(Color(1.0, 0.42, 0.05), 0.4, 0.0, 0.4)
+			ball(g, 0.07, Vector3(0.34, 0.06, 0.18), f, Vector3(1.5, 0.9, 0.55))
+			ball(g, 0.05, Vector3(0.23, 0.06, 0.20), f, Vector3(0.6, 1.2, 0.3))
+			ball(g, 0.055, Vector3(-0.34, -0.12, 0.20), f, Vector3(1.5, 0.9, 0.55))
+			for q in [Vector3(-0.2, 0.18, 0.2), Vector3(-0.17, 0.25, 0.17), Vector3(0.1, 0.27, 0.12)]:
+				ball(g, 0.022, q, pbr(Color(0.9, 0.97, 1.0), 0.1, 0.0, 0.5))
+		6:   # 왕관
+			var au := pbr(Color(1.0, 0.72, 0.16), 0.18, 0.95, 0.10)
+			cyl(g, 0.305, 0.16, Vector3(0, 0.02, 0), au, Vector3.UP, 0.33, 40)
+			for k in 8:
+				var a := TAU * k / 8.0
+				var o := Vector3(sin(a), 0, cos(a))
+				var sp := cyl(g, 0.075, 0.20, o * 0.325 + Vector3(0, 0.18, 0), au, Vector3(0, 1, 0) + o * 0.12, 0.0, 10)
+				sp.scale.z = 0.5
+				ball(g, 0.034, o * 0.345 + Vector3(0, 0.29, 0), pbr([Color(0.9, 0.05, 0.12), Color(0.05, 0.55, 0.95), Color(0.1, 0.8, 0.35)][k % 3], 0.1, 0.0, 0.9))
+			ball(g, 0.27, Vector3(0, 0.06, 0), pbr(Color(0.45, 0.04, 0.10), 0.9), Vector3(1.0, 0.62, 1.0))
+	return g
+
+# ── 케그: 스테인리스 맥주통 ──
+func keg(parent: Node, pos: Vector3, s := 1.0) -> Node3D:
+	var g := Node3D.new()
+	g.position = pos
+	g.scale = Vector3.ONE * s
+	parent.add_child(g)
+	var al := pbr(Color(0.74, 0.75, 0.76), 0.22, 0.9)
+	cyl(g, 0.19, 0.44, Vector3(0, 0.25, 0), al, Vector3.UP, 0.19, 26)
+	for y in [0.03, 0.17, 0.33, 0.47]:
+		torus(g, 0.165, 0.205, Vector3(0, y, 0), al if y in [0.17, 0.33] else pbr(HIVIS, 0.4))
+	cyl(g, 0.05, 0.05, Vector3(0, 0.49, 0), pbr(INK, 0.4))
+	return g

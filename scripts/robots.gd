@@ -582,6 +582,7 @@ func _run_wave(w: Dictionary, dt: float) -> bool:
 		var got: float = world.mark_rect(w["x"], y, w["hw"], 0.25, w["side"])
 		if got > 0.0:
 			w["sum"] += Game.add_wave(got, y, w["side"])
+			Net.claim(got)
 			Net.stroke(w["x"], y, w["hw"], 0.25, w["side"], 2)
 		world.events.on_wipe(w["x"], y, w["hw"], got, true, w["side"])
 	var n: Node3D = w["node"]

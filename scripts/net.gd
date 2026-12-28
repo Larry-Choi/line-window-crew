@@ -2,18 +2,27 @@ extends Node
 ## 함께하기(최대 4명). 자동 로드 Net.
 ## 방장이 돈·업그레이드·로봇·의뢰를 계산하고, 참가자는 닦은 획과 행동을 보낸다.
 ## 닦은 획은 모두에게 그대로 재생되므로 유리의 먼지 상태가 누구 화면에서나 같다.
+## 연결은 두 가지: 스팀(친구 초대, 포트 설정 필요 없음. steam_link.gd)과 직접 연결(ENet, 같은 공유기나 주소 입력).
+## 규칙은 MultiplayerAPI 위에만 얹혀 있어 어느 쪽이든 똑같이 돈다.
 
 signal changed                 # 명단이나 연결 상태가 바뀌었다
 const PORT := 24565
 const LAN_PORT := 24566
 const MAX := 4
-const VER := 4                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
+const VER := 5                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
+const CHUNK := 180000          # 큰 상태는 이만큼씩 나눠 보낸다(스팀 한 묶음 한도가 512 KB)
 const Avatar := preload("res://scripts/avatar.gd")
+const SteamLink := preload("res://scripts/steam_link.gd")
 
 var world: Node
 var active := false            # 방에 연결돼 있다
 var client := false            # 남의 방에 들어가 있다
 var joining := false
+var via_steam := false        # 지금 방이 스팀 방인가
+var steam: Node
+var wage := 0.0                # 남의 방에서 내가 닦은 몫(배율 전 면적). 나갈 때 내 작업장 단가로 받는다
+var _claim := 0.0              # 마지막으로 보낸 뒤 내 화면에서 닦였다고 본 면적
+var _parts := {}
 var peers := {}                # id → {name, suit}
 var avatars := {}              # id → Avatar(나는 빼고)
 var status := ""
@@ -36,9 +45,12 @@ var _mapped := false
 
 func _ready() -> void:
 	process_priority = 10
+	steam = SteamLink.new()
+	steam.net = self
+	add_child(steam)
 	multiplayer.peer_disconnected.connect(_peer_left)
 	multiplayer.connected_to_server.connect(func(): rpc_id(1, "hello", VER, my_name(), Game.suit))
-	multiplayer.connection_failed.connect(func(): _fail("연결하지 못했습니다. 주소와 방화벽(UDP %d)을 확인하세요" % PORT))
+	multiplayer.connection_failed.connect(func(): _fail("연결하지 못했습니다. " + ("친구의 방이 아직 열려 있는지 확인하세요" if via_steam else "주소와 방화벽(UDP %d)을 확인하세요" % PORT)))
 	multiplayer.server_disconnected.connect(func(): leave("방이 닫혔습니다. 내 작업장으로 돌아왔습니다"))
 
 func my_name() -> String:
@@ -62,20 +74,29 @@ func host_game() -> bool:
 	if p.create_server(PORT, MAX + 3) != OK:   # 정원 초과인 사람에게도 이유를 알려 줘야 하므로 여유를 둔다
 		_say_me("방을 만들지 못했습니다. UDP %d 포트를 다른 프로그램이 쓰고 있습니다" % PORT)
 		return false
+	_open_room(p, false)
+	return true
+
+# 만들어진 연결 위에 방을 연다(스팀·직접 연결 공통)
+func _open_room(p: MultiplayerPeer, by_steam: bool) -> void:
 	multiplayer.multiplayer_peer = p
+	via_steam = by_steam
 	active = true
 	client = false
+	joining = false
 	peers = {1: {"name": _clean_name(my_name()), "suit": Game.suit}}
 	status = "방을 열었습니다"
+	public_ip = ""
+	if by_steam:
+		changed.emit()
+		return
 	_udp_out = PacketPeerUDP.new()
 	_udp_out.set_broadcast_enabled(true)
 	_udp_out.set_dest_address("255.255.255.255", LAN_PORT)
-	public_ip = ""
 	if DisplayServer.get_name() != "headless":
 		_thread = Thread.new()
 		_thread.start(_upnp)
 	changed.emit()
-	return true
 
 func _upnp() -> void:   # 공유기가 허락하면 인터넷에서 들어올 문을 자동으로 연다
 	var u := UPNP.new()
@@ -105,18 +126,23 @@ func join_game(ip: String) -> void:
 	if p.create_client(ip, PORT) != OK:
 		_say_me("주소가 올바르지 않습니다: " + ip.left(40))
 		return
-	multiplayer.multiplayer_peer = p
-	joining = true
-	_t_join = 10.0
-	status = "%s에 연결하는 중" % ip.left(40)
+	via_steam = false
+	_dial(p, "%s에 연결하는 중" % ip.left(40), 10.0)
 	Game.last_ip = ip
 	Game.save_settings()
+
+func _dial(p: MultiplayerPeer, what: String, sec: float) -> void:
+	multiplayer.multiplayer_peer = p
+	joining = true
+	_t_join = sec
+	status = what
 	changed.emit()
 
 func _fail(why: String) -> void:
 	joining = false
 	status = why
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	steam.drop_lobby()
 	_say_me(why)
 	changed.emit()
 
@@ -127,12 +153,15 @@ func leave(why := "") -> void:
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	steam.drop_lobby()
 	active = false
 	client = false
 	joining = false
 	peers.clear()
 	_strokes.clear()
 	_sell = 0.0
+	_claim = 0.0
+	_parts.clear()
 	for id in avatars.keys():
 		_drop_avatar(id)
 	if _udp_out:
@@ -149,6 +178,12 @@ func leave(why := "") -> void:
 		Game.load_game()
 		world.rebuild()
 		world.player.place(Vector3(8.0, 0.1, 103.0))
+		if wage > 0.5:   # 도와준 만큼 내 작업장 단가로 품삯을 받는다
+			var w: float = floor(wage * Game.pay())
+			Game.gain(w)
+			Game.save_game()
+			Game.toast.emit("품삯: 친구 방에서 닦은 %s m²만큼 %s 리얄을 받았습니다" % [Game.fmt(floor(wage)), Game.fmt(w)], true)
+	wage = 0.0
 	if world:
 		world.player.rig.paint(Game.suit)
 	if why != "":
@@ -200,7 +235,7 @@ func hello(ver: int, name_: String, suit: int) -> void:
 		why = "방이 가득 찼습니다"
 	if why != "":
 		rpc_id(id, "s_reject", why)
-		get_tree().create_timer(0.8).timeout.connect(func(): if active and multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.get_peers().has(id): multiplayer.multiplayer_peer.disconnect_peer(id))
+		get_tree().create_timer(0.8).timeout.connect(func(): if active and multiplayer.get_peers().has(id): multiplayer.multiplayer_peer.disconnect_peer(id))
 		return
 	var used: Array = []
 	for q in peers:
@@ -212,7 +247,7 @@ func hello(ver: int, name_: String, suit: int) -> void:
 	var raw := JSON.stringify(Game.state_dict(), "", true, true).to_utf8_buffer()
 	var at: Vector3 = world.player.feet()
 	var extra := {"at": Vector3(maxf(3.0, at.x), 0.1, world.player.side * clampf(absf(at.z), 103.0, 125.0)) if world.player.mode != 3 else Vector3(Game.truck_x, 0.1, 104.0 * Game.truck_side), "slot": peers.size() - 1, "ev": world.events.net_state(), "truck": world.truck.position.x}
-	rpc_id(id, "s_welcome", raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size(), peers, extra)
+	_send_big(id, "welcome", raw, [peers, extra])
 	for q in _others(id):
 		rpc_id(q, "s_roster", peers)
 	_sync_avatars()
@@ -223,9 +258,31 @@ func hello(ver: int, name_: String, suit: int) -> void:
 func s_reject(why: String) -> void:
 	_fail(why)
 
+# 큰 상태 보내기: 압축해서 조각으로
+func _send_big(id: int, what: String, raw: PackedByteArray, meta: Array) -> void:
+	var z := raw.compress(FileAccess.COMPRESSION_ZSTD)
+	var n := maxi(1, int(ceil(float(z.size()) / CHUNK)))
+	for i in n:
+		rpc_id(id, "s_big", what, i, n, z.slice(i * CHUNK, mini(z.size(), (i + 1) * CHUNK)), raw.size(), meta if i == n - 1 else [])
+
 @rpc("authority", "reliable")
-func s_welcome(z: PackedByteArray, size: int, roster: Dictionary, extra: Dictionary) -> void:
+func s_big(what: String, i: int, n: int, part: PackedByteArray, size: int, meta: Array) -> void:
+	if i == 0:
+		_parts[what] = PackedByteArray()
+	if not _parts.has(what) or n > 400:
+		return
+	_parts[what].append_array(part)
+	if i < n - 1:
+		return
+	var z: PackedByteArray = _parts[what]
+	_parts.erase(what)
 	var d = JSON.parse_string(z.decompress(clampi(size, 1, 1 << 27), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8())
+	if what == "welcome" and meta.size() == 2:
+		_welcome(d, meta[0], meta[1])
+	elif what == "resync":
+		_resynced(d)
+
+func _welcome(d, roster: Dictionary, extra: Dictionary) -> void:
 	if typeof(d) != TYPE_DICTIONARY:
 		_fail("방 상태를 읽지 못했습니다")
 		return
@@ -237,6 +294,9 @@ func s_welcome(z: PackedByteArray, size: int, roster: Dictionary, extra: Diction
 	Game.apply_state(d)
 	Game.carried = 0.0
 	Game.carried_v = 0.0
+	Game.keg_n = 0
+	Game.keg_v = 0.0
+	wage = 0.0
 	Game.mark_hubs_seen()
 	var at: Vector3 = extra["at"]
 	var slot: int = extra["slot"]
@@ -295,7 +355,8 @@ func _process(dt: float) -> void:
 		_t_state = 0.0
 		if _strokes.size() > 0:
 			if client:
-				rpc_id(1, "c_strokes", _strokes)
+				rpc_id(1, "c_strokes", _strokes, _claim)
+				_claim = 0.0
 			else:
 				for id in _others():
 					rpc_id(id, "s_strokes", _strokes)
@@ -350,13 +411,10 @@ func resync() -> void:
 	if not active or client:
 		return
 	var raw := JSON.stringify(Game.state_dict(), "", true, true).to_utf8_buffer()
-	var z := raw.compress(FileAccess.COMPRESSION_ZSTD)
 	for id in _others():
-		rpc_id(id, "s_resync", z, raw.size())
+		_send_big(id, "resync", raw, [])
 
-@rpc("authority", "reliable")
-func s_resync(z: PackedByteArray, size: int) -> void:
-	var d = JSON.parse_string(z.decompress(clampi(size, 1, 1 << 27), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8())
+func _resynced(d) -> void:
 	if not client or typeof(d) != TYPE_DICTIONARY:
 		return
 	var mine := [Game.gondola_x, Game.gondola_y, Game.gondola_side, Game.cart_pos, Game.cart_yaw]
@@ -371,10 +429,10 @@ func s_resync(z: PackedByteArray, size: int) -> void:
 	world.rebuild()
 
 # ── 자세 ──
-const N := 26
+const N := 29
 func pack(s) -> PackedFloat32Array:
 	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0)
-	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0)])
+	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0), s.hat, s.kegs, s.drunk])
 
 func _sane(a: PackedFloat32Array) -> bool:
 	if a.size() != N:
@@ -405,13 +463,16 @@ func stroke(x: float, y: float, hx: float, hy: float, sd: int, kind: int) -> voi
 		_strokes.append_array([kind | (1 if sd < 0 else 0), roundi(x * 100.0), roundi(y * 100.0), roundi(hx * 100.0), roundi(hy * 100.0)])
 
 @rpc("any_peer", "reliable")
-func c_strokes(a: PackedInt32Array) -> void:
+func c_strokes(a: PackedInt32Array, claim: float) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if client or not peers.has(id) or a.size() > 9000 or a.size() % 5 != 0:
 		return
 	for i in range(0, a.size(), 5):
 		a[i] &= 3
-	_replay(a, true)
+	var got := _replay(a, true)
+	# 둘이 같은 자리를 동시에 닦으면 각자 화면에서는 둘 다 자기가 닦은 줄 안다. 방장 기준으로 차이를 맞춰 두 번 벌지 않게 한다
+	if is_finite(claim) and absf(claim - got) > 0.03:
+		rpc_id(id, "s_adjust", got - claim)
 	for q in _others(id):
 		rpc_id(q, "s_strokes", a)
 
@@ -419,7 +480,19 @@ func c_strokes(a: PackedInt32Array) -> void:
 func s_strokes(a: PackedInt32Array) -> void:
 	_replay(a, false)
 
-func _replay(a: PackedInt32Array, count: bool) -> void:
+@rpc("authority", "reliable")
+func s_adjust(diff: float) -> void:
+	if client and is_finite(diff):
+		Game.adjust(diff)
+		wage = maxf(0.0, wage + diff)
+
+func claim(m2: float) -> void:   # 내 화면에서 새로 닦인 면적
+	if client:
+		_claim += m2
+		wage += m2
+
+func _replay(a: PackedInt32Array, count: bool) -> float:
+	var sum := 0.0
 	for i in range(0, a.size() - 4, 5):
 		var op := a[i]
 		var sd := -1 if op & 1 else 1
@@ -431,6 +504,8 @@ func _replay(a: PackedInt32Array, count: bool) -> void:
 		if count:   # 방장만 면적을 더한다
 			Game.add_remote(got)
 			world.events.on_wipe(x, y, hx, got, false, sd)
+		sum += got
+	return sum
 
 # ── 돈과 업그레이드 ──
 func sell(v: float) -> void:
@@ -440,6 +515,24 @@ func sell(v: float) -> void:
 func c_sell(v: float) -> void:
 	if not client and peers.has(multiplayer.get_remote_sender_id()) and v > 0.0 and v < 1.0e9:
 		Game.sell(v)
+
+func cash(v: float) -> void:   # 케그를 판 돈(단가와 무관)
+	rpc_id(1, "c_cash", v)
+
+@rpc("any_peer", "reliable")
+func c_cash(v: float) -> void:
+	if not client and peers.has(multiplayer.get_remote_sender_id()) and v > 0.0 and v <= 12.0 * Game.BREW[Game.brew][2] * 3.2:
+		Game.gain(v)
+
+# 주문한 사람에게만 생기는 일(맥주, 음식, 케그, 모자, 고속철)
+func grant(id: int, kind: String, i: int) -> void:
+	if active and not client and peers.has(id):
+		rpc_id(id, "s_grant", kind, i)
+
+@rpc("authority", "reliable")
+func s_grant(kind: String, i: int) -> void:
+	if client:
+		Game.grant(kind, i)
 
 @rpc("authority", "unreliable_ordered", "call_remote", 1)
 func s_vals(v: PackedFloat64Array) -> void:
@@ -458,7 +551,7 @@ func order(kind: String, i: int) -> void:
 func c_order(kind: String, i: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not client and peers.has(id):
-		Game.do_order(kind, i, peers[id]["name"])
+		Game.do_order(kind, i, peers[id]["name"], id)
 
 @rpc("authority", "reliable")
 func s_toast(t: String, gold: bool, snd: String) -> void:
@@ -628,6 +721,7 @@ func lan_ips() -> Array:   # 같은 네트워크 친구에게 알려 줄 주소
 	return out
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and active:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and (active or joining):
+		steam.drop_lobby()
 		if multiplayer.multiplayer_peer:
 			multiplayer.multiplayer_peer.close()

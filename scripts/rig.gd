@@ -6,6 +6,7 @@ const ArmIK := preload("res://scripts/arm_ik.gd")
 const FZ := 100.0
 const BODY := 0.40            # 작업 로봇 모델 배율(키 약 1.8 m)
 const EYE := 1.62
+const HAT_SINK := [0.0, 0.06, 0.06, 0.04, 0.0, 0.0, 0.02]   # 모자마다 머리에 얼마나 눌러쓰는가
 const EYE_F := 0.03           # 눈은 몸 중심보다 앞에 있다
 const SUITS := [Color(0.03, 0.30, 0.46), Color(0.62, 0.16, 0.05), Color(0.10, 0.36, 0.16), Color(0.36, 0.14, 0.46)]
 const SUIT_NAMES := ["파랑", "주황", "초록", "보라"]
@@ -37,6 +38,9 @@ class S:
 	var bob := 0.0
 	var side := 1             # 1 남쪽 벽, -1 북쪽 벽
 	var gside := 1            # 그 사람 곤돌라가 있는 쪽
+	var hat := 0
+	var kegs := 0             # 카트에 실은 케그
+	var drunk := 0
 	func feet() -> Vector3:
 		match mode:
 			1:
@@ -66,6 +70,9 @@ var _tilt := 0.0
 var _low := 0.0               # 벽에서 멀면 도구를 내려 시야를 비운다
 var _at := Vector3.ZERO
 var _w := 0.0
+var _head: MeshInstance3D
+var _head_rest := Basis.IDENTITY
+var _hat_i := 0
 
 func _ready() -> void:
 	body = world.lk.model("worker/worker.glb", self, Vector3.ZERO, BODY)
@@ -81,6 +88,9 @@ func _ready() -> void:
 		for m in body.find_children("*", "MeshInstance3D", true, false):
 			if m.name.begins_with("Head"):
 				m.layers = 4
+	for m in body.find_children("Head*", "MeshInstance3D", true, false):
+		_head = m
+	_head_rest = sk.get_bone_global_rest(sk.find_bone("Head_2")).basis.orthonormalized()
 	tool_root = Node3D.new()
 	add_child(tool_root)
 	tool_pole = world.lk.cyl(tool_root, 0.022, 1.0, Vector3.ZERO, world.lk.pbr(world.Looks.STEEL, 0.3, 0.85), Vector3.UP, -1.0, 10)
@@ -119,6 +129,26 @@ func paint(i: int) -> void:   # 작업복 색
 				c.roughness = 0.42
 				mi.set_surface_override_material(j, c)
 
+func _wear(i: int) -> void:   # 모자는 머리 메시에 얹는다. 뼈대 좌표는 위가 +Z, 앞이 -Y
+	for c in _head.get_children():
+		if c.name.begins_with("Hat"):
+			c.queue_free()
+	if i < 1:
+		return
+	var up := _head_rest.inverse() * Vector3(0, 0, 1)
+	var fr := _head_rest.inverse() * Vector3(0, -1, 0)
+	var bb: AABB = _head.get_aabb()
+	var c := bb.get_center()
+	var hw := 0.5 * minf(absf(bb.size.dot(up.cross(fr).abs())), absf(bb.size.dot(fr.abs())))
+	var top := 0.5 * absf(bb.size.dot(up.abs()))
+	var k := hw / 0.33
+	var h: Node3D = world.lk.hat(i)
+	h.name = "Hat"
+	h.transform = Transform3D(Basis(up.cross(fr), up, fr) * Basis.from_scale(Vector3.ONE * k), c + up * (top - HAT_SINK[i] * k))
+	_head.add_child(h)
+	if local:
+		world.lk.set_layer(h, 4)
+
 func _play(a: String, spd := 1.0) -> void:
 	if anim and anim.has_animation(a):
 		if anim.current_animation != a and not (a == "Sitting" and anim.assigned_animation == a):
@@ -150,6 +180,9 @@ func _pose(b: Basis, at: Vector3) -> void:
 
 # cx = 눈의 변환(내 캐릭터는 실제 카메라). wheel = 카트 운전대 노드
 func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
+	if s.hat != _hat_i:
+		_hat_i = s.hat
+		_wear(_hat_i)
 	# ── 몸 ──
 	match s.mode:
 		2:   # 벽이 바닥이 되도록 몸을 눕힌다

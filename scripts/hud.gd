@@ -378,10 +378,20 @@ func _draw_compass() -> void:
 	var add := func(n: String, p: Vector3, c: Color):
 		var v := p - o
 		its.append([n, atan2(v.x, -v.z), c, 14, "%d m" % int(Vector2(v.x, v.z).length())])
-	if absf(o.x) < 700.0:   # 건너편 벽은 서쪽 끝을 돌아서 간다
-		add.call("북벽 가는 길" if player.side > 0 else "남벽 가는 길", Vector3(-21.0, 0.0, 0.0), Color(0.75, 0.78, 1.0))
+	var gx := Game.gate_x(Game.gate_at(o.x))
+	if player.in_city():
+		add.call("남벽", Vector3(gx, 0.0, 88.0), Color(0.75, 0.78, 1.0))
+		add.call("북벽", Vector3(gx, 0.0, -88.0), Color(0.75, 0.78, 1.0))
+		for i in Game.CITY_SHOPS.size():
+			add.call(Game.CITY_SHOPS[i]["short"], world.city.shop_pos(i), Color(1.0, 0.82, 0.55))
+	else:
+		add.call("도시 통로", Vector3(gx, 0.0, player.side * 100.0), Color(0.75, 0.78, 1.0))
+		if Game.keg_n > 0:
+			for s in world.city.stands:
+				if s["gate"] >= 0 and s["node"].position.z * player.side > 0.0:
+					add.call("휴게소", s["node"].position, Color(1.0, 0.76, 0.35))
 	for h in world.hub_nodes:
-		if h["data"].get("side", 1) == player.side and Game.hub_open(h["data"]["id"]) and Vector2(h["pos"].x - o.x, h["pos"].z - o.z).length() < 260.0:
+		if not player.in_city() and h["data"].get("side", 1) == player.side and Game.hub_open(h["data"]["id"]) and Vector2(h["pos"].x - o.x, h["pos"].z - o.z).length() < 260.0:
 			add.call(h["data"]["short"], h["pos"], Color(0.80, 0.86, 0.90))
 	var over := func(s: float) -> String: return "" if s * player.side > 0.0 else ("북벽 " if s < 0.0 else "남벽 ")
 	var rb: Vector3 = world.crew.nearest()
@@ -484,7 +494,8 @@ func _build_help() -> void:
 		"E: 건물·곤돌라·카트·창문 드나들기 · R: 곤돌라 부르기 · C: 카트 부르기",
 		"V: 의뢰 수락 · Q: 정산 캡슐 던지기 · F: 흡착 부츠 · Space: 점프, 높은 곳에서 활공",
 		"Y: 살수 포탑 세우기·거두기 · Z: 물결포(누르고 있다가 놓기) · J: 로봇 작업 깃발",
-		"건너편 북벽은 서쪽 끝 도로를 돌아서 갑니다. 그늘져 때가 굳은 만큼 단가가 1.5배",
+		"벽을 뚫은 통로(235 m 지점부터 1 km마다)로 도시와 건너편 북벽에 갑니다. 카트도 지나갑니다",
+		"북벽은 때가 굳어 단가가 1.5배 · 도시에는 맥줏집, 모자 가게, 노점, 고속철역",
 		"M: 마우스 방식(원격 접속이면 커서, 직접 앉아서 하면 고정이 편합니다)",
 		"P: 함께하기(멀티)와 음량 · X: 손 흔들기, 함께할 때는 동료에게 위치 신호",
 		"G: 그래픽 · N: 소리 · B: 배경음악 · Tab: 벽 지도 · H: 이 안내 여닫기",
@@ -603,6 +614,51 @@ func _items() -> Array:
 	var out: Array = []
 	var m := Game.money
 	match shop_id:
+		"pub":
+			var bc := Game.beer_cost()
+			var d1: int = mini(Game.DRUNK_MAX, Game.drunk + 1)
+			out.append(_row("생맥주 한 잔   %s 리얄" % Game.fmt(bc), "취기 %d단계 → %d단계: 손으로 닦은 값 +%d%%. 화면이 흔들리고, 깰 때까지 카트 시동이 안 걸린다" % [Game.drunk, d1, int(Game.DRUNK_PAY * 100.0 * d1)], m >= bc, func(): Game.order("beer")))
+			out.append(_row("해장국   %s 리얄" % Game.fmt(Game.soup_cost()), "바로 술이 깬다. 카트를 몰아야 할 때" if Game.drunk > 0 else "멀쩡하면 필요 없다", Game.drunk > 0 and m >= Game.soup_cost(), func(): Game.order("soup")))
+			var bw: Array = Game.BREW[Game.brew]
+			var room: int = Game.keg_cap() - Game.keg_n
+			var note := "벽 바깥 휴게소에 팔면 한 통에 %s 리얄 안팎. 먼 휴게소일수록, 밤일수록 비싸게 산다" % Game.fmt(bw[2])
+			if Game.cart_lv < 1:
+				note = "카트가 있어야 나를 수 있다. 장비 정비소에서 산다"
+			elif not world.city.cart_at_pub():
+				note = "카트를 가게 앞에 세워야 싣는다. C로 부른다"
+			var can: bool = room > 0 and world.city.cart_at_pub()
+			out.append(_row("%s 케그 싣기 %d/%d   %s 리얄" % [bw[0], Game.keg_n, Game.keg_cap(), Game.fmt(bw[1])], note, can and m >= bw[1], func(): Game.order("keg")))
+			var fill: int = mini(room, int(m / bw[1]))
+			out.append(_row("케그 가득 싣기   %s 리얄" % Game.fmt(bw[1] * maxi(fill, 0)), "%d통을 한 번에" % maxi(fill, 0), can and fill > 0, func():
+				for i in fill:
+					Game.order("keg")))
+			if Game.brew < Game.BREW.size() - 1:
+				var nb: Array = Game.BREW[Game.brew + 1]
+				out.append(_row("양조 설비: %s   %s 리얄" % [nb[0], Game.fmt(nb[3])], "더 비싼 술을 도매로 받는다. 한 통 %s에 사서 %s 안팎에 판다" % [Game.fmt(nb[1]), Game.fmt(nb[2])], m >= nb[3], func(): Game.order("brew")))
+			else:
+				out.append(_row("양조 설비   최대", "이 도시에 더 진한 술은 없다", false, func(): pass))
+		"hats":
+			for i in Game.HATS.size():
+				var ht: Dictionary = Game.HATS[i]
+				var own2: bool = Game.hats & (1 << i) != 0
+				if own2:
+					out.append(_row("%s   %s" % [ht["name"], "쓰고 있음" if Game.hat == i else "쓰기"], ht["note"], Game.hat != i, func(): Game.grant("hat", i)))
+				else:
+					out.append(_row("%s   %s 리얄" % [ht["name"], Game.fmt(ht["cost"])], ht["note"], m >= ht["cost"], func(): Game.order("hat", i)))
+		"stall":
+			var fc2 := Game.food_cost()
+			out.append(_row("먹은 것: %s" % (Game.FOODS[Game.food]["name"] if Game.food > 0 else "없음"), "%s · %d초 남음" % [Game.FOODS[Game.food]["note"], int(Game.food_t)] if Game.food > 0 else "하나를 먹으면 3분 간다. 새로 먹으면 바뀐다", false, func(): pass))
+			for i in range(1, Game.FOODS.size()):
+				out.append(_row("%s   %s 리얄" % [Game.FOODS[i]["name"], Game.fmt(fc2)], "3분 동안 " + Game.FOODS[i]["note"], m >= fc2, func(): Game.order("food", i)))
+		"train":
+			var here := Game.gate_at(player.global_position.x)
+			for k in Game.STATIONS:
+				var nm: String = "%d km역" % k if k > 0 else "서문역"
+				if k == here:
+					out.append(_row("%s   지금 여기" % nm, "", false, func(): pass))
+				else:
+					var fa2 := Game.fare(k, here)
+					out.append(_row("%s   %s 리얄" % [nm, Game.fmt(fa2)], "가 본 역" if Game.stations.has(k) else "처음 도착하면 훈장 1개", m >= fa2, func(): Game.order("train", k * 1000 + here)))
 		"tools":
 			for i in Game.TOOLS.size():
 				var t: Dictionary = Game.TOOLS[i]
@@ -710,7 +766,7 @@ func _process(dt: float) -> void:
 	var p: Vector3 = player.feet()
 	var sp: float = world.sector_progress(p.x, max(p.y, 0.0), player.side)
 	var hy: float = max(p.y, 0.0)
-	var mults := "콤보 ×%.1f" % Game.combo + ("  높이 ×%.2f" % Game.height_mult(hy) if hy > 3.0 else "")
+	var mults := "콤보 ×%.1f" % Game.combo + ("  높이 ×%.2f" % Game.height_mult(hy) if hy > 3.0 else "") + ("  취기 %d단계 ×%.2f" % [Game.drunk, 1.0 + Game.DRUNK_PAY * Game.drunk] if Game.drunk > 0 else "") + ("  %s %d초" % [Game.FOODS[Game.food]["name"], int(Game.food_t)] if Game.food > 0 else "")
 	if Game.rush > 0.0:
 		mults += "  러시 ×3 (%d초)" % int(ceil(Game.rush))
 	if Game.team:
@@ -718,7 +774,7 @@ func _process(dt: float) -> void:
 	if Game.storm > 0.0:
 		mults += "  폭풍 ×2 (%d초)" % int(ceil(Game.storm))
 	combo_l.text = mults
-	combo_l.modulate.a = 1.0 if Game.combo > 1.05 or Game.rush > 0.0 or Game.storm > 0.0 or hy > 3.0 else 0.45
+	combo_l.modulate.a = 1.0 if Game.combo > 1.05 or Game.rush > 0.0 or Game.storm > 0.0 or hy > 3.0 or Game.drunk > 0 or Game.food > 0 else 0.45
 	stat_l.text = "%s · 반경 %.2f m · 단가 %.2f\n%s m²/초 · +%s 리얄/초\n높이 %d m · 이 섹터 %d%% · 끝낸 섹터 %d" % [Game.TOOLS[Game.tool]["name"], Game.brush_r(), Game.pay(), Game.fmt(Game.rate_ema if Game.rate_ema > 0.005 else 0.0), Game.fmt(Game.income_ema if Game.income_ema > 0.005 else 0.0), int(hy), int(sp * 100.0), Game.secs_done]
 	medal_l.visible = Game.hub_open("office") or Game.found.size() > 0
 	medal_l.text = "훈장 %d · 분실물 %d/%d" % [Game.medals, Game.found.size(), Game.FINDS.size()]

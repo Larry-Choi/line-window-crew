@@ -68,6 +68,10 @@ func feed(a: PackedFloat32Array) -> void:
 	q.tool = int(a[23])
 	q.bob = a[24]
 	fill = a[25]
+	q.hat = clampi(int(a[26]), 0, Game.HATS.size() - 1)
+	q.kegs = clampi(int(a[27]), 0, 12)
+	q.drunk = clampi(int(a[28]), 0, Game.DRUNK_MAX)
+	world.show_kegs(cart, q.kegs)
 	if q.wiping:
 		busy = 1.5
 	fresh = true
@@ -80,7 +84,7 @@ func _process(raw_dt: float) -> void:
 	var s = rig.s
 	var k: float = 1.0 if _snap else 1.0 - exp(-dt * 13.0)
 	_snap = false
-	for n in ["mode", "touch", "wiping", "gliding", "unloading", "rolling", "wave", "move", "r", "tool", "side", "gside"]:
+	for n in ["mode", "touch", "wiping", "gliding", "unloading", "rolling", "wave", "move", "r", "tool", "side", "gside", "hat", "kegs", "drunk"]:
 		s.set(n, _to.get(n))
 	for n in ["pos", "wall", "cart", "gond", "ring", "pitch", "look", "steer", "goff", "bob"]:
 		s.set(n, lerp(s.get(n), _to.get(n), k))
