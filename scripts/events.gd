@@ -106,6 +106,8 @@ func _glow(c: Color, a := 1.0) -> StandardMaterial3D:
 	return m
 
 func _process(raw: float) -> void:
+	if Game.idle:
+		return
 	var dt: float = min(raw, 0.1)
 	_gold(dt)
 	_jobs(dt)
@@ -115,7 +117,7 @@ func _process(raw: float) -> void:
 # 그 사람 자리에서 손이 닿을 만한 유리 위의 점
 func _spot(q, dx: float, dy: float) -> Vector2:
 	var p: Vector3 = q.feet()
-	var x: float = clampf(p.x + rng.randf_range(-dx, dx), 2.0, Game.LINE_LEN - 2.0)
+	var x: float = clampf(p.x + rng.randf_range(-dx, dx), Game.X0 + 2.0, Game.X1 - 2.0)
 	if q.mode == 1 or q.mode == 2 or q.jet:
 		var top: float = Game.max_height() + 2.0 if q.mode == 1 else Game.WALL_H - 2.0
 		return Vector2(x, clampf(p.y + 1.2 + rng.randf_range(-dy, dy), 0.8, top))
@@ -125,7 +127,7 @@ func _spot(q, dx: float, dy: float) -> Vector2:
 func on_wipe(x: float, y: float, r: float, m2: float, mine: bool, sd := 1) -> void:
 	if mine and gold.visible and gold.position.z * sd > 0.0 and Vector2(x - gold.position.x, y - gold.position.y).length() < r + 0.35:
 		gold.visible = false
-		gold_next = rng.randf_range(55.0, 85.0) * pow(0.8, Game.perks["gold"])
+		gold_next = rng.randf_range(55.0, 85.0) * pow(0.8, Game.perks["gold"]) / (1.0 + Game.zb("gold"))
 		Game.start_rush()
 		Game.sound.emit("rush")
 		Game.toast.emit("러시! %d초 동안 단가 3배, 닦는 폭 +25%%" % int(Game.rush), true)
@@ -161,7 +163,7 @@ func _gold(dt: float) -> void:
 		gold_tag.text = "황금 얼룩 %d" % int(ceil(gold_t))
 		if gold_t <= 0.0:
 			gold.visible = false
-			gold_next = rng.randf_range(45.0, 70.0) * pow(0.8, Game.perks["gold"])
+			gold_next = rng.randf_range(45.0, 70.0) * pow(0.8, Game.perks["gold"]) / (1.0 + Game.zb("gold"))
 	elif Game.hand_cleaned > 12.0 and Game.rush <= 0.0 and world.player.mode in [0, 1, 2]:
 		gold_next -= dt * (2.0 if Game.phase() == 2 else 1.0)
 		if gold_next <= 0.0:
@@ -241,11 +243,11 @@ func accept_for(q) -> void:
 			for i in int(j["need"]):
 				j["spots"].append(_spot(q, 24.0 if q.mode != 1 else 12.0, 8.0))
 		"sector":
-			var best := Vector2i(-1, -1)
+			var best := Vector2i(0, -1)
 			var bd := 1.0e9
 			var row1: int = clampi(int((Game.max_height() + 1.5) / Game.SEC) - 1, 0, Game.SROWS - 1)
-			var c0 := int(maxf(0.0, p.x) / Game.SEC)
-			for c in range(maxi(0, c0 - 12), c0 + 13):
+			var c0 := int(floor(clampf(p.x, Game.X0, Game.X1 - 1.0) / Game.SEC))
+			for c in range(maxi(-Game.WCOLS / 2, c0 - 12), mini(Game.WCOLS / 2, c0 + 13)):
 				for r in range(0, row1 + 1):
 					if Game.is_clean(Game.sec_key(c * 10.0 + 5.0, r * 10.0 + 5.0, sd)):
 						continue
@@ -253,14 +255,14 @@ func accept_for(q) -> void:
 					if d < bd:
 						bd = d
 						best = Vector2i(c, r)
-			if best.x < 0:
+			if best.y < 0:
 				offer_next = 5.0
 				Net.event("offer", [{}, 0.0])
 				return
 			j["key"] = Game.sec_key(best.x * 10.0 + 5.0, best.y * 10.0 + 5.0, sd)
 			j["pos"] = Vector3(best.x * 10.0 + 5.0, best.y * 10.0 + 5.0, sd * (FZ + 0.25))
 		"deliver":
-			var dir: float = 1.0 if p.x < j["dist"] + 30.0 or rng.randf() < 0.5 else -1.0
+			var dir: float = 1.0 if p.x - Game.X0 < j["dist"] + 30.0 or (rng.randf() < 0.5 and Game.X1 - p.x > j["dist"] + 30.0) else -1.0
 			j["pos"] = Vector3(p.x + dir * j["dist"], 0.0, sd * (FZ + 13.0))
 	_show_job(j)
 	Net.event("job", j)
@@ -431,7 +433,7 @@ func _storm(dt: float) -> void:
 	_storm_k = move_toward(_storm_k, 1.0 if Game.storm > 3.0 else 0.0, dt / 4.0)
 	var k: float = _storm_k if world.player.mode != 3 else 0.0
 	var e: Environment = world.env
-	e.fog_density = lerpf(_fog0, 0.017, k * k)
+	e.fog_density = lerpf(_fog0, 0.017, k * k) * world.fog_k
 	e.fog_sky_affect = 0.90 * k
 	var dusty: Color = Color(0.72, 0.50, 0.30) * lerpf(1.0, 0.22, world.night)
 	e.fog_light_color = world.day.fog.lerp(dusty, k)
@@ -464,6 +466,7 @@ func _finds(dt: float) -> void:
 	var inside: bool = world.player.mode == 3
 	for i in finds.keys():
 		var f: Dictionary = finds[i]
+		f["node"].visible = not world.cine.on()
 		var at: Vector3 = f["node"].position
 		var d: float = p.distance_to(at)
 		f["box"].rotate_y(dt * 1.2)

@@ -134,6 +134,8 @@ func join(id: int) -> void:
 		return
 	if net.active or net.joining:
 		net.leave("")
+	if net.world:
+		net.world.mega.flush()
 	Game.save_game()
 	_want = "join"
 	net.via_steam = true

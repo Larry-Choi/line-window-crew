@@ -227,7 +227,7 @@ func _pick(u: Dictionary, at: Vector3, people: Array) -> bool:
 	var yd: float = clampf(at.y + RISE[k] + (0.0 if at.y < 6.0 else -3.0), 4.0, 480.0)
 	if not Game.flag.is_empty():
 		yd = clampf(at.y + (k % 4) * 3.0, 4.0, 480.0)
-	var cx := int(clampf(at.x, 0.0, Game.LINE_LEN - 1.0) / 10.0)
+	var cx := int(floor(clampf(at.x, Game.X0, Game.X1 - 1.0) / 10.0))
 	var ry := clampi(int(yd / 10.0), 0, 49)
 	for ring in [[7, 2], [16, 4], [45, 9], [110, 49]]:
 		var best := -1
@@ -235,8 +235,8 @@ func _pick(u: Dictionary, at: Vector3, people: Array) -> bool:
 		var bc := 0
 		var br := 0
 		var rows: Array = [0] if k == 4 else range(maxi(0, ry - ring[1]), mini(49, ry + ring[1]) + 1)
-		for c in range(maxi(0, cx - ring[0]), mini(Game.WCOLS - 1, cx + ring[0]) + 1):
-			var col: int = c if sd > 0 else Game.COLS - 1 - c
+		for c in range(maxi(-Game.WCOLS / 2, cx - ring[0]), mini(Game.WCOLS / 2 - 1, cx + ring[0]) + 1):
+			var col: int = c + Game.WCOLS / 2 if sd > 0 else Game.COLS - 1 - c - Game.WCOLS / 2
 			if Game.in_front(col):
 				continue
 			for r in rows:
@@ -308,7 +308,7 @@ func _plan(u: Dictionary, c: int, r: int, key: int, sd: int) -> void:
 				path.append(a)
 	if u["side"] != sd or absf(p.x - x0) > 260.0 or u["new"]:   # 처음 나오거나 벽이 바뀌면 벽 밑에서 올라온다
 		var off: float = 14.0 if from_left else -14.0
-		u["p"] = Vector3(clampf(x0 + 5.0 - off, 1.0, Game.LINE_LEN), path[0].y if k == 4 else (maxf(0.6, y0 - 22.0) if k < 3 else y0 + 14.0), 0.0 if k != 3 else 6.0)
+		u["p"] = Vector3(clampf(x0 + 5.0 - off, Game.X0 + 1.0, Game.X1), path[0].y if k == 4 else (maxf(0.6, y0 - 22.0) if k < 3 else y0 + 14.0), 0.0 if k != 3 else 6.0)
 		u["side"] = sd
 		u["new"] = false
 	u["path"] = path
@@ -451,7 +451,7 @@ func turret_hint(p: Vector3) -> String:
 	if i >= 0:
 		return "Y: 포탑 거두기" + ("   (닿는 유리는 다 닦았습니다)" if i < guns.size() and guns[i]["idle"] else "")
 	var off: float = absf(p.z) - FZ
-	if Game.turrets.size() < Game.turret_n and off > 2.0 and off < 14.0 and p.x > 4.0:
+	if Game.turrets.size() < Game.turret_n and off > 2.0 and off < 14.0 and Game.end_dist(p.x) > 4.0:
 		return "Y: 살수 포탑 세우기 (남은 %d대)" % (Game.turret_n - Game.turrets.size())
 	return ""
 
@@ -507,7 +507,7 @@ func _shoot(g: Dictionary, dt: float) -> float:
 	var top: float = Game.turret_top()
 	var lanes := maxi(1, int(ceil(top / (r * 1.7))))
 	var step := r * 0.3
-	var x0: float = maxf(0.0, g["x"] - hw)
+	var x0: float = maxf(Game.X0, g["x"] - hw)
 	var x1: float = g["x"] + hw
 	var sum := 0.0
 	g["credit"] = minf(g["credit"] + rate * dt, rate * 1.5)

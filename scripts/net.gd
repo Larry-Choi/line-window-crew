@@ -9,7 +9,7 @@ signal changed                 # 명단이나 연결 상태가 바뀌었다
 const PORT := 24565
 const LAN_PORT := 24566
 const MAX := 4
-const VER := 6                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
+const VER := 7                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
 const CHUNK := 180000          # 큰 상태는 이만큼씩 나눠 보낸다(스팀 한 묶음 한도가 512 KB)
 const Avatar := preload("res://scripts/avatar.gd")
 const SteamLink := preload("res://scripts/steam_link.gd")
@@ -121,6 +121,7 @@ func join_game(ip: String) -> void:
 	if ip == "":
 		_say_me("방 주소를 입력하세요")
 		return
+	world.mega.flush()
 	Game.save_game()
 	var p := ENetMultiplayerPeer.new()
 	if p.create_client(ip, PORT) != OK:
@@ -177,7 +178,8 @@ func leave(why := "") -> void:
 		Game.reset_vars()
 		Game.load_game()
 		world.rebuild()
-		world.player.place(Vector3(8.0, 0.1, 103.0))
+		world.player.place(world.start_pos())
+		Game.tell_away()
 		if wage > 0.5:   # 도와준 만큼 내 작업장 단가로 품삯을 받는다
 			var w: float = floor(wage * Game.pay())
 			Game.gain(w)
@@ -246,7 +248,7 @@ func hello(ver: int, name_: String, suit: int) -> void:
 	peers[id] = {"name": _clean_name(name_), "suit": suit}
 	var raw := JSON.stringify(Game.state_dict(), "", true, true).to_utf8_buffer()
 	var at: Vector3 = world.player.feet()
-	var extra := {"at": Vector3(maxf(3.0, at.x), 0.1, world.player.side * clampf(absf(at.z), 103.0, 125.0)) if world.player.mode != 3 else Vector3(Game.truck_x, 0.1, 104.0 * Game.truck_side), "slot": peers.size() - 1, "ev": world.events.net_state(), "truck": world.truck.position.x}
+	var extra := {"at": Vector3(maxf(Game.X0 + 3.0, at.x), 0.1, world.player.side * clampf(absf(at.z), 103.0, 125.0)) if world.player.mode != 3 else Vector3(Game.truck_x, 0.1, 104.0 * Game.truck_side), "slot": peers.size() - 1, "ev": world.events.net_state(), "truck": world.truck.position.x, "mega": world.mega.net_state()}
 	_send_big(id, "welcome", raw, [peers, extra])
 	for q in _others(id):
 		rpc_id(q, "s_roster", peers)
@@ -300,15 +302,17 @@ func _welcome(d, roster: Dictionary, extra: Dictionary) -> void:
 	Game.mark_hubs_seen()
 	var at: Vector3 = extra["at"]
 	var slot: int = extra["slot"]
-	Game.gondola_x = maxf(6.0, at.x + slot * 6.0)
+	Game.gondola_x = maxf(Game.X0 + 6.0, at.x + slot * 6.0)
 	Game.gondola_y = 0.0
 	Game.gondola_side = 1 if at.z >= 0.0 else -1
-	Game.cart_pos = Vector2(maxf(4.0, at.x + slot * 5.0), 116.0 * Game.gondola_side)
+	Game.cart_pos = Vector2(maxf(Game.X0 + 4.0, at.x + slot * 5.0), 116.0 * Game.gondola_side)
 	Game.ship_pos = Game.SHIP_HOME + Vector3(0, 0, 16.0 * slot)
 	Game.ship_yaw = PI * 0.5
 	world.rebuild()
 	world.truck.position.x = extra["truck"]
 	world.events.net_apply(extra["ev"])
+	world.mega.net_apply(extra.get("mega", []))
+	world.cine.slot = slot
 	world.player.place(at + Vector3(1.6 * slot, 0.0, 0.0))
 	world.player.rig.paint(my_suit())
 	_sync_avatars()
@@ -433,7 +437,7 @@ func _resynced(d) -> void:
 # ── 자세 ──
 const N := 34
 func pack(s) -> PackedFloat32Array:
-	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0) | (256 if s.jet else 0)
+	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0) | (256 if s.jet else 0) | ((s.pal + 1) << 9)
 	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0), s.hat, s.kegs, s.drunk, s.ship.x, s.ship.y, s.ship.z, s.ship_yaw, s.thrust])
 
 func _sane(a: PackedFloat32Array) -> bool:
@@ -649,6 +653,8 @@ func _event(kind: String, data) -> void:
 			Game.start_rush()
 			Game.sound.emit("rush")
 			Game.toast.emit("%s 님이 황금 얼룩을 잡았습니다. 모두 러시 %d초" % [data[0], int(Game.rush)], true)
+		"fire":   # 방장이 초대형 장비 발사를 알렸다
+			Game.fired.emit(int(data[0]), int(data[1]), int(data[2]), int(data[3]))
 		"capsule":
 			world.fly_capsule(data[1], 0.0, 0.0)
 		"surge":
@@ -656,7 +662,7 @@ func _event(kind: String, data) -> void:
 			world.crew.launch(w[0], w[1], 1 if w[2] > 0.0 else -1, w[3], false, w[4], w[5])
 		"ping":
 			Game.sound.emit("ping")
-			Game.toast.emit("%s: 여기로 와 주세요 (%s %d m 지점)" % [data[0], "남벽" if data[1].z >= 0.0 else "북벽", int(data[1].x)], true)
+			Game.toast.emit("%s: 여기로 와 주세요 (%s %.1f km 지점)" % [data[0], "남벽" if data[1].z >= 0.0 else "북벽", Game.km(data[1].x)], true)
 		_:
 			world.events.net_event(kind, data)
 

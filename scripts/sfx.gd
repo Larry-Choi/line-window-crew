@@ -2,7 +2,7 @@ extends Node
 ## 효과음. 한 번 나는 소리와, 상태에 따라 음량이 바뀌는 반복음.
 
 const LOOPS := ["wipe_cloth", "wipe_rubber", "wipe_spray", "wipe_motor", "wind", "cart", "winch", "sand", "robot", "city", "jet", "prop"]
-const VOL := {"step": -20.0, "tick": -14.0, "buy": -6.0, "click": -12.0, "cash": -5.0, "full": -9.0, "horn": -12.0, "thud": -9.0, "sector": -5.0, "sparkle": -8.0, "whoosh": -9.0, "charge": -9.0, "surge": -4.0, "train": -7.0, "bell": -11.0, "glug": -8.0}
+const VOL := {"step": -20.0, "tick": -14.0, "buy": -6.0, "click": -12.0, "cash": -5.0, "full": -9.0, "horn": -12.0, "thud": -9.0, "sector": -5.0, "sparkle": -8.0, "whoosh": -9.0, "charge": -9.0, "surge": -4.0, "train": -7.0, "bell": -11.0, "glug": -8.0, "meow1": -10.0, "meow2": -11.0, "meow3": -10.0, "purr": -9.0, "intro": -3.0, "storm_in": -3.0, "mega_train": -4.0, "beam": -4.0, "tide": -2.0}
 var world: Node
 var _st := {}
 var _loops := {}
@@ -11,7 +11,7 @@ var _i := 0
 var _tick := 0.0
 
 func _ready() -> void:
-	for f in ["step", "tick", "buy", "click", "cash", "full", "horn", "thud", "sector", "sparkle", "whoosh", "hatch", "rush", "pop", "offer", "accept", "job", "find", "open", "phase", "join", "leave", "ping", "charge", "surge", "glug", "bell", "train"] + LOOPS:
+	for f in ["step", "tick", "buy", "click", "cash", "full", "horn", "thud", "sector", "sparkle", "whoosh", "hatch", "rush", "pop", "offer", "accept", "job", "find", "open", "phase", "join", "leave", "ping", "charge", "surge", "glug", "bell", "train", "meow1", "meow2", "meow3", "purr", "storm_in", "mega_train", "beam", "tide", "intro"] + LOOPS:
 		var p := "res://assets/audio/%s.wav" % f
 		if ResourceLoader.exists(p):
 			_st[f] = load(p)

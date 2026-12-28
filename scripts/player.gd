@@ -54,6 +54,13 @@ var jet := false          # 제트팩으로 떠 있다(지상 모드의 공중 �
 var thrust := 0.0         # 분사 세기 0~1(불꽃과 소리)
 var ship_v := 0.0
 var ship_vy := 0.0
+var frozen := false       # 장면을 보는 중이라 조작을 받지 않는다
+var look_down := 0.0      # 도입 영상 뒤: 올려다본 시선이 천천히 내려온다
+var move_still := 0.0     # 가만히 있은 시간
+var ride_side := 1        # 열차에서 내릴 쪽
+var _ride_from := -1
+var _rb := false          # 패드 RB를 누르고 있다(조합 버튼)
+var _rb_used := false
 
 func _ready() -> void:
 	process_priority = -10     # 월드보다 먼저 움직여야 카메라와 탈것이 한 프레임 어긋나지 않는다
@@ -73,11 +80,12 @@ func _ready() -> void:
 	cam.far = 30000.0
 	cam.near = 0.05
 	cam.fov = Game.fov
-	cam.cull_mask = 1 | 2
+	cam.cull_mask = 1 | 2 | 8   # 8 = 안내 이름표(장면 카메라에는 안 보인다)
 	world.add_child.call_deferred(cam)
-	cam.make_current.call_deferred()
+	(func(): if not frozen: cam.make_current()).call_deferred()   # 시작 화면이 먼저 떠 있으면 빼앗지 않는다
 	Game.rode.connect(_arrive)
-	global_position = Vector3(8.0, 0.1, FZ + 3.0)
+	Keys.changed.connect(func(): capture(not shop_open and not frozen))
+	global_position = Game.START
 
 func place(at: Vector3) -> void:   # 다른 작업장으로 옮겨 갈 때
 	_set_mode(Mode.GROUND)
@@ -89,36 +97,66 @@ func place(at: Vector3) -> void:   # 다른 작업장으로 옮겨 갈 때
 	Game.combo = 1.0
 	Game.rush = 0.0
 
-func _arrive(g: int) -> void:   # 고속철에서 내렸다
+func _arrive(k: int) -> void:   # 열차를 탔다: 객차 장면 뒤에 도착역 바깥으로 나온다
 	world.hud.close_all()
+	var from := station_here()
+	if from >= 0 and from != k and Game.opt["cut"]:
+		world.cine.ride(from, k, func(): _get_off(k))
+	else:
+		_get_off(k)
+
+func _get_off(k: int) -> void:
 	world.hud.fade()
 	_set_mode(Mode.GROUND)
-	global_position = Vector3(Game.gate_x(g) + Game.CITY_SHOPS[3]["dx"], 0.1, -13.2)
-	side = -1
-	yaw = PI * 0.5
-	pitch = 0.05
+	side = ride_side
+	global_position = Vector3(Game.st_x(k), 0.1, side * (FZ + 17.5))
+	yaw = face()
+	pitch = 0.12
+	cart_v = 0.0
 	world.city.place_colliders(global_position.x)
 	Game.sound.emit("bell")
-	Game.toast.emit("%s에 도착했습니다. 트럭·카트·곤돌라는 여기서도 부르면 옵니다" % ("%d km역" % g if g > 0 else "서문역"), false)
+	Game.toast.emit("%s(%s)에 내렸습니다. 트럭·카트·곤돌라는 여기서도 부르면 옵니다" % [Game.st_name(k), "남벽" if side > 0 else "북벽"], false)
+
+# 지금 서 있는 역(없으면 -1). 바깥 입구나 도시 안 승강장 어느 쪽이든 된다
+func station_here() -> int:
+	if mode != Mode.GROUND or global_position.y > 2.5:
+		return -1
+	return world.city.station_at(global_position)
+
+func nearest_station() -> Array:   # [역, 거리]
+	var f := feet()
+	var g := Game.gate_at(f.x)
+	var best := [g, 1.0e9]
+	for k in [Game.BASE_ST, g, maxi(0, g - 1), mini(Game.GATE_N - 1, g + 1)]:
+		var d := Vector2(f.x - Game.st_x(k), absf(f.z) - (FZ + world.city.ST_Z)).length()
+		if d < best[1]:
+			best = [k, d]
+	return best
 
 func face() -> float:         # 벽을 똑바로 보는 방향
 	return 0.0 if side > 0 else PI
 
 func in_city() -> bool:       # 두 벽 사이(통로 안 포함)에 있는가
-	return mode != Mode.INSIDE and absf(global_position.z) < FZ and global_position.x > -2.0 and global_position.y < 120.0
+	return mode != Mode.INSIDE and absf(global_position.z) < FZ and Game.end_dist(global_position.x) > -2.0 and global_position.y < 120.0
 
 func off_wall() -> float:     # 유리에서 떨어진 거리(지상)
 	return global_position.z * side - FZ
 
 func capture(on: bool) -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on and not Game.cursor_mode else Input.MOUSE_MODE_VISIBLE
+	if Keys.pad:   # 패드로 할 때는 커서를 감춘다. 창에서는 초점 테두리나 지도 커서로 고른다
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on and not Game.cursor_mode else Input.MOUSE_MODE_VISIBLE
+
+func cursor_aim() -> bool:   # 커서가 가리키는 곳을 닦는가(아니면 화면 한가운데)
+	return Game.cursor_mode and not Keys.pad
 
 # ── 조준과 시점 ──
 func can_aim() -> bool:   # 지금 마우스로 닦거나 조준할 수 있는 상태인가
-	return not shop_open and not world.hud.help.visible and (Game.cursor_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	return not shop_open and not frozen and not world.hud.help.visible and (Game.cursor_mode or Keys.pad or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 
 func aim_ray() -> Array:   # 커서 방식이면 커서가 가리키는 방향, 고정 방식이면 화면 한가운데
-	if Game.cursor_mode:
+	if cursor_aim():
 		var m := get_viewport().get_mouse_position()
 		return [cam.project_ray_origin(m), cam.project_ray_normal(m)]
 	return [cam.global_position, -cam.global_basis.z]
@@ -133,6 +171,7 @@ func wall_hit() -> Vector3:   # 조준선이 유리면과 만나는 점. 없으�
 	return Vector3(q.x, q.y, 1.0)
 
 func turn(dx: float, dy: float) -> void:   # 화면 픽셀 단위
+	look_down = 0.0
 	pitch = clampf(pitch - dy * 0.0033, -1.45, 1.45)
 	match mode:
 		Mode.WALL:
@@ -145,7 +184,7 @@ func turn(dx: float, dy: float) -> void:   # 화면 픽셀 단위
 
 # 커서 방식으로 문지르다 화면 가장자리에 닿으면 시점이 따라간다
 func _edge_turn(dt: float) -> void:
-	if not Game.cursor_mode or not held or not ring_on or not can_aim():
+	if not cursor_aim() or not held or not ring_on or not can_aim():
 		return
 	var s := get_viewport().get_visible_rect().size
 	var m := get_viewport().get_mouse_position() / s - Vector2(0.5, 0.5)
@@ -162,16 +201,58 @@ func _edge_turn(dt: float) -> void:
 	turn(ex * 380.0 * dt, ey * 300.0 * dt)
 
 func _input(e: InputEvent) -> void:   # 떼는 건 어디서 떼든 놓치지 않는다
-	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
+	if frozen:
 		held = false
+		_drag = false
+		return
+	var latch: bool = not Game.opt["hold"]   # 한 번 눌러 켜고 다시 눌러 끄는 방식
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
+		if not latch:
+			held = false
 	elif e is InputEventMouseMotion:
-		if not (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		if not (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and not latch and not Keys.pad:
 			held = false
 		if _drag and not (e.button_mask & MOUSE_BUTTON_MASK_RIGHT):
 			_drag = false
 
+func _pad_input(e: InputEventJoypadButton) -> bool:   # RB 조합. 처리했으면 true
+	if e.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+		if e.pressed:
+			_rb = true
+			_rb_used = false
+		else:
+			if _rb and not _rb_used and not shop_open:
+				_throw_capsule()
+			_rb = false
+		return true
+	if not _rb or not e.pressed:
+		return false
+	match e.button_index:
+		JOY_BUTTON_Y:
+			_rb_used = true
+			if not shop_open:
+				_place_turret()
+			return true
+		JOY_BUTTON_X:
+			_rb_used = true
+			if not shop_open:
+				_plant_flag()
+			return true
+		JOY_BUTTON_A:
+			_rb_used = true
+			world.hud.help.visible = not world.hud.help.visible
+			return true
+	return false
+
+func _jump_hit() -> bool:   # 이번 프레임에 점프를 눌렀는가
+	return Input.is_action_just_pressed("jump") and not shop_open and not _rb
+
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and not shop_open:
+	if frozen:
+		return
+	if e is InputEventJoypadButton and _pad_input(e):
+		return
+	if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) and not shop_open and Game.opt["hold"]:
 		held = true
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_RIGHT:
@@ -186,22 +267,27 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			world.hud.help.visible = false
 			if not shop_open:
-				held = true
+				held = true if Game.opt["hold"] else not held
 				capture(true)
 	if e is InputEventMouseMotion:
 		if _drag:   # 절대 좌표 차이로 돌린다. 원격 접속은 상대 이동값을 안 넘겨주는 경우가 많다
 			var d: Vector2 = e.position - _drag_pos
 			_drag_pos = e.position
-			turn(d.x * 1.4, d.y * 1.4)
+			turn(d.x * 1.4 * Game.opt["sens"], d.y * 1.4 * Game.opt["sens"] * (-1.0 if Game.opt["inv_y"] else 1.0))
 		elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			turn(e.relative.x * 0.8, e.relative.y * 0.8)
-	if e.is_action_pressed("ui_cancel"):
+			turn(e.relative.x * 0.8 * Game.opt["sens"], e.relative.y * 0.8 * Game.opt["sens"] * (-1.0 if Game.opt["inv_y"] else 1.0))
+	if e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause"):
 		if shop_open:
-			world.hud.close_all()
+			world.hud.back()
+			get_viewport().set_input_as_handled()
+			return
 		elif world.hud.help.visible:
 			world.hud.help.visible = false
-		else:
-			capture(Input.mouse_mode != Input.MOUSE_MODE_CAPTURED)
+			return
+		elif e.is_action_pressed("pause"):
+			world.hud.toggle_pause()
+			get_viewport().set_input_as_handled()
+			return
 	if e.is_action_pressed("help"):
 		world.hud.help.visible = not world.hud.help.visible
 	if e.is_action_pressed("mouse_mode"):
@@ -226,6 +312,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		world.hud.toggle_menu()
 		get_viewport().set_input_as_handled()
 		return
+	if e.is_action_pressed("map"):
+		world.hud.toggle_map()
+		get_viewport().set_input_as_handled()
+		return
 	if e.is_action_pressed("interact"):
 		_interact()
 	if shop_open:
@@ -248,10 +338,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		_plant_flag()
 	if e.is_action_pressed("surge"):
 		_start_charge()
-	if e.is_action_pressed("map"):
-		Game.map_on = not Game.map_on
-		Game.save_settings()
-		get_viewport().set_input_as_handled()
 	if e.is_action_pressed("accept"):
 		world.events.accept()
 	if e.is_action_pressed("wave") and mode != Mode.CART:
@@ -297,7 +383,7 @@ func _call_gondola() -> void:
 	if not Game.has_gondola:
 		Game.toast.emit("곤돌라가 아직 없습니다. 장비 정비소에서 삽니다", false)
 	elif mode == Mode.GROUND or mode == Mode.CART:
-		if feet().x < 2.0 or in_city():
+		if Game.end_dist(feet().x) < 2.0 or in_city():
 			Game.toast.emit("벽 앞에서 불러야 곤돌라가 내려올 수 있습니다", false)
 			return
 		world.call_gondola(feet().x, 0.0, side)
@@ -365,12 +451,12 @@ func _place_turret() -> void:
 		return
 	var near: int = world.crew.turret_at(global_position)
 	if near >= 0:
-		Game.place_turret(Vector3(-1.0, near, 0.0))
+		Game.place_turret(Vector3(Game.GONE, near, 0.0))
 		return
 	if Game.turrets.size() >= Game.turret_n:
 		Game.toast.emit("남은 포탑이 없습니다. 세워 둔 포탑 옆에서 Y를 누르면 거둡니다", false)
 		return
-	if global_position.x < 4.0 or off_wall() < 0.0 or off_wall() > 14.0:
+	if Game.end_dist(global_position.x) < 4.0 or off_wall() < 0.0 or off_wall() > 14.0:
 		Game.toast.emit("벽 앞 보도에 세워야 물이 유리에 닿습니다", false)
 		return
 	Game.place_turret(Vector3(global_position.x - sin(yaw) * 1.2, 0.0, side * (FZ + clampf(off_wall() - cos(yaw - face()) * 1.2, 4.0, 8.0))))
@@ -383,10 +469,10 @@ func _plant_flag() -> void:
 		return
 	var h := wall_hit()
 	var at := Vector2(feet().x, maxf(1.0, feet().y))
-	if h.z > 0.0 and h.x > 0.0 and h.x < Game.LINE_LEN and Vector2(h.x, h.y).distance_to(at) < 250.0:
+	if h.z > 0.0 and absf(h.x) < Game.X1 and Vector2(h.x, h.y).distance_to(at) < 250.0:
 		at = Vector2(h.x, clampf(h.y, 1.0, Game.WALL_H - 1.0))
 	if not Game.flag.is_empty() and int(Game.flag["side"]) == side and Vector2(Game.flag["x"], Game.flag["y"]).distance_to(at) < 8.0:
-		Game.set_flag(Vector3(-1.0, 0.0, 0.0))
+		Game.set_flag(Vector3(Game.GONE, 0.0, 0.0))
 	else:
 		Game.set_flag(Vector3(maxf(1.0, at.x), at.y, side))
 
@@ -419,7 +505,7 @@ func _charge(dt: float) -> void:
 	var x: float = feet().x
 	var y: float = 0.0
 	if mode == Mode.GROUND:
-		if off_wall() > 14.0 or off_wall() < 0.0 or x < 1.0:
+		if off_wall() > 14.0 or off_wall() < 0.0 or Game.end_dist(x) < 1.0:
 			Game.toast.emit("벽에 더 가까이 가서 쏘세요", false)
 			return
 		if h.z > 0.0 and absf(h.x - x) < 14.0:
@@ -468,6 +554,10 @@ func _interact() -> void:
 				_start_unload()
 			elif _near_ship():
 				_board()
+			elif _pet_or_home():
+				pass
+			elif station_here() >= 0:
+				world.hud.toggle_map()
 			elif not _my_stand().is_empty():
 				world.hud.open_shop("stand", "작업자 휴게소")
 				Game.sound.emit("bell")
@@ -502,6 +592,8 @@ func _interact() -> void:
 				if not cs.is_empty():
 					world.hud.open_shop(cs["id"], cs["name"])
 					Game.sound.emit("bell")
+				elif not world.cats.near_pal().is_empty():
+					world.cats.pet(world.cats.near_pal())
 		Mode.CART:
 			var st: Dictionary = world.city.near_stand(Game.cart_pos) if Game.keg_n > 0 else {}
 			if _near_truck() and Game.carried > 0.0:
@@ -516,6 +608,8 @@ func _interact() -> void:
 				_enter_room(w)
 			elif _near_ship():
 				_board()
+			elif not world.cats.near().is_empty():
+				world.cats.pet(world.cats.near())
 			elif Game.gondola_y < 0.7:
 				_set_mode(Mode.GROUND)
 				global_position = Vector3(Game.gondola_x, 0.1, side * (FZ + world.gondola_off() + 1.5))
@@ -526,6 +620,8 @@ func _interact() -> void:
 			var w2: Dictionary = world.near_window(wall_pos.x, wall_pos.y, side)
 			if not w2.is_empty():
 				_enter_room(w2)
+			elif not world.cats.near().is_empty():
+				world.cats.pet(world.cats.near())
 			elif _near_ship():
 				_board()
 		Mode.SHIP:
@@ -552,6 +648,17 @@ func _interact() -> void:
 					_force_air = true
 				yaw = face()
 				pitch = 0.0 if mode != Mode.WALL else -0.3
+
+func _pet_or_home() -> bool:   # 고양이 쉼터의 팻말이면 상점, 고양이가 있으면 쓰다듬는다
+	var c: Dictionary = world.cats.near()
+	if world.cats.at_sign() or (c.is_empty() and world.cats.at_home()):
+		world.hud.open_shop("cathome", "고양이 쉼터")
+		Game.sound.emit("bell")
+		return true
+	if c.is_empty():
+		return false
+	world.cats.pet(c)
+	return true
 
 func _enter_room(w: Dictionary) -> void:
 	_back_mode = mode
@@ -633,7 +740,7 @@ func _near_cart() -> bool:
 	return Game.cart_lv > 0 and Vector2(global_position.x, global_position.z).distance_to(Game.cart_pos) < 3.0
 
 func _at_wall() -> bool:
-	return global_position.y < 2.0 and off_wall() > 0.0 and off_wall() < 5.0 and global_position.x > 0.5
+	return global_position.y < 2.0 and off_wall() > 0.0 and off_wall() < 5.0 and Game.end_dist(global_position.x) > 0.5
 
 func _leave_cart() -> void:
 	if abs(cart_v) > 9.0:
@@ -655,7 +762,7 @@ func _toggle_boots() -> void:
 		return
 	match mode:
 		Mode.GROUND:
-			if _at_wall() or (jet and off_wall() > 0.0 and off_wall() < 7.0 and global_position.x > 0.5):
+			if _at_wall() or (jet and off_wall() > 0.0 and off_wall() < 7.0 and Game.end_dist(global_position.x) > 0.5):
 				var x := global_position.x
 				var y0 := clampf(global_position.y + 1.0, 1.5, Game.WALL_H - 1.0)
 				_set_mode(Mode.WALL)
@@ -712,11 +819,33 @@ func _process(raw_dt: float) -> void:
 	ring_on = false
 	rolling = false
 	prompt = ""
+	move_still = 0.0 if moving > 0.1 else move_still + dt
 	moving = 0.0
+	if frozen:   # 장면을 보는 동안: 자세만 유지한다
+		held = false
+		charging = false
+		cart_v = 0.0
+		ship_v = move_toward(ship_v, 0.0, dt * 30.0)
+		wave = maxf(0.0, wave - dt)
+		_fill()
+		cam.global_transform = view()
+		cam.fov = Game.fov
+		_blend = 0.0
+		world.show_ring(ring_at, 0.3, false)
+		return
+	if Keys.pad:
+		held = Input.get_action_strength("wipe_pad") > 0.25 and not shop_open
 	if not shop_open:
 		var lk := Input.get_vector("look_left", "look_right", "look_up", "look_down")
 		if lk != Vector2.ZERO:
-			turn(lk.x * 560.0 * dt, lk.y * 440.0 * dt)
+			if Keys.pad:   # 살짝 밀면 천천히, 끝까지 밀면 빠르게
+				var c: float = lk.length() * lk.length() * Game.opt["pad_sens"]
+				turn(lk.normalized().x * c * 980.0 * dt, lk.normalized().y * c * 640.0 * dt * (-1.0 if Game.opt["pad_inv"] else 1.0))
+			else:
+				turn(lk.x * 560.0 * dt, lk.y * 440.0 * dt)
+	if look_down > 0.0:
+		look_down = maxf(0.0, look_down - dt / 2.6)
+		pitch = 0.62 * smoothstep(0.0, 1.0, look_down) + 0.02
 	thrust = 0.0
 	if mode == Mode.GROUND or mode == Mode.CART or mode == Mode.SHIP:
 		side = 1 if global_position.z >= 0.0 else -1
@@ -739,6 +868,7 @@ func _process(raw_dt: float) -> void:
 	_edge_turn(dt)
 	_unload(dt)
 	_bucket_hint()
+	Keys.purr(0.10 + 0.05 * Game.tool if wiping else 0.0, dt)
 	Game.keep_combo(dt, wiping, unloading or mode == Mode.CART or mode == Mode.SHIP or shop_open)
 	_last_hit = Vector3(ring_at.x, ring_at.y, 1.0) if wiping else Vector3(0, 0, -1)
 	_charge(dt)
@@ -778,13 +908,13 @@ func _walk(dt: float, mv: Vector2) -> void:
 	var sp: float = (7.8 if run else 4.8) * Game.speed_mult()
 	var floor_now := is_on_floor() and not _force_air
 	_force_air = false
-	var hop: bool = Input.is_action_just_pressed("jump") and not shop_open and not _was_floor and mode == Mode.GROUND
+	var hop: bool = _jump_hit() and not _was_floor and mode == Mode.GROUND
 	if floor_now:
 		gliding = false
 		jet = false
 		velocity.x = dir.x * sp
 		velocity.z = dir.z * sp
-		velocity.y = 6.0 if Input.is_action_just_pressed("jump") and not shop_open else -0.5
+		velocity.y = 6.0 if _jump_hit() else -0.5
 	elif jet:
 		_fly(dt, dir)
 	else:
@@ -811,9 +941,10 @@ func _walk(dt: float, mv: Vector2) -> void:
 	if is_on_floor() and not floor_now and fall > 5.0:
 		_dip = clampf(fall * 0.02, 0.08, 0.35)
 		Game.sound.emit("thud")
+		Keys.rumble(0.3, minf(1.0, fall / 30.0), 0.25)
 		if fall > 40.0:
 			Game.toast.emit("바닥이 먼저 물러섰습니다. 보험은 없습니다", false)
-	global_position.x = clampf(global_position.x, -60.0, Game.LINE_LEN) if mode == Mode.GROUND else global_position.x
+	global_position.x = clampf(global_position.x, Game.X0 - 60.0, Game.X1 + 90.0) if mode == Mode.GROUND else global_position.x
 	if mode == Mode.GROUND:
 		global_position.z = clampf(global_position.z, -FZ - 400.0, FZ + 400.0)
 	if dir.length() > 0.1 and is_on_floor():
@@ -838,7 +969,7 @@ func _walk(dt: float, mv: Vector2) -> void:
 	if can_aim() and (jet or global_position.y < 2.0) and off_wall() > 0.0 and off_wall() < (5.0 if jet else 3.4) + r * 1.3:
 		var hit := wall_hit()
 		var wide: float = 3.0 + r
-		if hit.z > 0.0 and hit.x > 0.0 and hit.y > lo - (6.0 if jet else 1.1) and hit.y < top + (8.0 if jet else 2.5) and abs(hit.x - global_position.x) < wide + 2.0:
+		if hit.z > 0.0 and absf(hit.x) < Game.X1 and hit.y > lo - (6.0 if jet else 1.1) and hit.y < top + (8.0 if jet else 2.5) and abs(hit.x - global_position.x) < wide + 2.0:
 			hit.y = clampf(hit.y, lo, top)
 			hit.x = clampf(hit.x, global_position.x - wide, global_position.x + wide)
 			ring_at = Vector3(hit.x, hit.y, side * (FZ + 0.12))
@@ -855,11 +986,20 @@ func _walk(dt: float, mv: Vector2) -> void:
 			prompt = "E: %s 들어가기" % jw["name"]
 		elif _near_ship():
 			prompt = "E: 비행선 타기"
+		elif not world.cats.near().is_empty():
+			prompt = "E: %s 쓰다듬기" % world.cats.title(world.cats.near())
 		else:
 			prompt = "제트팩 · Space: 상승 · Shift: 하강 · 벽 앞에서 왼쪽 버튼: 닦기" + (" · F: 벽에 붙기" if Game.has_boots and off_wall() > 0.0 and off_wall() < 7.0 else "")
 		return
+	var ct: Dictionary = world.cats.near()
 	if _near_ship():
 		prompt = "E: 비행선 타기"
+	elif world.cats.at_sign() or (ct.is_empty() and world.cats.at_home()):
+		prompt = "E: 고양이 쉼터"
+	elif not ct.is_empty():
+		prompt = "E: %s 쓰다듬기" % world.cats.title(ct)
+	elif station_here() >= 0:
+		prompt = "E: %s에서 열차 타기" % Game.st_name(station_here())
 	elif not _my_stand().is_empty():
 		prompt = "E: 작업자 휴게소"
 	elif _near_gondola():
@@ -878,6 +1018,8 @@ func _walk(dt: float, mv: Vector2) -> void:
 			prompt = world.crew.turret_hint(global_position)
 		elif Game.has_boots and _at_wall() and prompt == "":
 			prompt = "F: 흡착 부츠로 벽 오르기"
+		elif prompt == "" and not world.cats.near_pal().is_empty():
+			prompt = "E: %s 쓰다듬기" % world.cats.title(world.cats.near_pal())
 
 func _fly(dt: float, dir: Vector3) -> void:   # 제트팩
 	var up := 0.0
@@ -900,9 +1042,9 @@ func _fly(dt: float, dir: Vector3) -> void:   # 제트팩
 func _keep_out(old: Vector3) -> void:   # 공중에서 벽이나 건물 속으로 들어가지 않게 한다
 	var p := global_position
 	var az := absf(p.z)
-	if p.x < -1.7 or old.x < -1.7:   # 서쪽 끝 바깥은 트여 있다
-		if p.x > -1.7 and az < FZ + 0.5 and (az > 25.0 or p.y > 45.0):
-			p.x = -1.75
+	if Game.end_dist(p.x) < -1.7 or Game.end_dist(old.x) < -1.7:   # 벽 끝 바깥은 트여 있다
+		if Game.end_dist(p.x) > -1.7 and az < FZ + 0.5 and (az > 25.0 or p.y > 45.0):
+			p.x = signf(p.x) * (Game.X1 + 1.75)
 	elif absf(old.z) >= FZ + 0.4:   # 바깥에서 날 때
 		if az < FZ + 0.5 and p.y > 7.8:
 			p.z = signf(old.z) * (FZ + 0.5)
@@ -926,7 +1068,7 @@ func _ship(dt: float, mv: Vector2) -> void:   # 비행선: W/S 가감속, A/D �
 	var top := ship_top()
 	var room: bool = Game.auto_settle() or Game.carried < Game.cap() - 0.001
 	var off := absf(old.z) - FZ
-	var near: bool = Game.ship_lv >= 2 and off < Game.SHIP_REACH and off > 0.0 and old.x > 1.0 and old.y < Game.WALL_H - 2.0
+	var near: bool = Game.ship_lv >= 2 and off < Game.SHIP_REACH and off > 0.0 and Game.end_dist(old.x) > 1.0 and old.y < Game.WALL_H - 2.0
 	rolling = near and can_aim() and held and room
 	if rolling:
 		top = minf(top, 15.0 * Game.speed_mult())
@@ -964,7 +1106,7 @@ func _ship(dt: float, mv: Vector2) -> void:   # 비행선: W/S 가감속, A/D �
 func _gondola(dt: float, mv: Vector2) -> void:
 	var wm: float = Game.winch_mult() * (1.5 if Input.is_action_pressed("run") else 1.0)
 	var flip: float = 1.0 if cos(yaw) >= 0.0 else -1.0
-	Game.gondola_x = clamp(Game.gondola_x + mv.x * flip * 3.4 * wm * dt, 2.0, Game.LINE_LEN - 2.0)
+	Game.gondola_x = clamp(Game.gondola_x + mv.x * flip * 3.4 * wm * dt, Game.X0 + 2.0, Game.X1 - 2.0)
 	var top: float = Game.max_height()
 	Game.gondola_y = clamp(Game.gondola_y + mv.y * (2.4 if mv.y > 0.0 else 4.2) * wm * dt, 0.0, top)
 	moving = mv.length() * 1.5
@@ -987,6 +1129,8 @@ func _gondola(dt: float, mv: Vector2) -> void:
 		prompt = "케이블이 %d m까지입니다. 정비소에서 늘릴 수 있습니다" % int(top)
 	elif _near_ship():
 		prompt = "E: 비행선 타기"
+	elif not world.cats.near().is_empty():
+		prompt = "E: %s 쓰다듬기" % world.cats.title(world.cats.near())
 	elif Game.gondola_y < 0.7:
 		prompt = "E: 내리기 · W/S 승강 · A/D 좌우 · 높이 오를수록 단가가 오릅니다"
 
@@ -994,7 +1138,7 @@ func _wall(dt: float, mv: Vector2) -> void:
 	if can_aim() and held:   # 누르고 있으면 커서 쪽으로 걷는다
 		var hit := wall_hit()
 		var to := Vector2(hit.x, hit.y) - wall_pos
-		if hit.z > 0.0 and to.length() > 0.8 and Game.cursor_mode:
+		if hit.z > 0.0 and to.length() > 0.8 and cursor_aim():
 			heading = lerp_angle(heading, to.angle(), min(1.0, dt * 2.0))
 		mv.y = 1.0
 	var f := Vector2(cos(heading), sin(heading))
@@ -1002,7 +1146,7 @@ func _wall(dt: float, mv: Vector2) -> void:
 	var sp: float = (9.0 if Input.is_action_pressed("run") else 6.0) * Game.speed_mult()
 	var old := wall_pos
 	wall_pos += (f * mv.y + rt * mv.x).limit_length(1.0) * sp * dt
-	wall_pos.x = clamp(wall_pos.x, 1.0, Game.LINE_LEN - 1.0)
+	wall_pos.x = clampf(wall_pos.x, Game.X0 + 1.0, Game.X1 - 1.0)
 	wall_pos.y = clamp(wall_pos.y, 0.6, Game.WALL_H - 0.6)
 	var r: float = Game.brush_r() * 1.2
 	var ahead: float = 1.5 + r * 0.6
@@ -1013,14 +1157,15 @@ func _wall(dt: float, mv: Vector2) -> void:
 		wiping = world.clean_swath(old.x + f.x * ahead, old.y + f.y * ahead, ring_at.x, ring_at.y, r, side) > 0.0
 	global_position = Vector3(wall_pos.x, wall_pos.y, side * (FZ + 1.0))
 	var w: Dictionary = world.near_window(wall_pos.x, wall_pos.y, side)
-	prompt = ("E: %s 들어가기" % w["name"]) if not w.is_empty() else ("E: 비행선 타기" if _near_ship() else "F: 지상으로 내려가기" + (" · Space: 뛰어내려 제트팩" if Game.jet_lv > 0 else (" · Space: 뛰어내려 활공" if Game.has_glide else "")))
+	var wc: Dictionary = world.cats.near()
+	prompt = ("E: %s 들어가기" % w["name"]) if not w.is_empty() else ("E: %s 쓰다듬기" % world.cats.title(wc) if not wc.is_empty() else ("E: 비행선 타기" if _near_ship() else "F: 지상으로 내려가기" + (" · Space: 뛰어내려 제트팩" if Game.jet_lv > 0 else (" · Space: 뛰어내려 활공" if Game.has_glide else ""))))
 
 func cart_top() -> float:
 	return (45.0 if Game.cart_lv >= 3 else 20.0) * Game.speed_mult() * (1.2 if Game.hat_on(3) else 1.0)
 
 func _cart(dt: float, mv: Vector2) -> void:
 	var top := cart_top()
-	var near_wall: bool = absf(Game.cart_pos.y) < FZ + 9.0 and Game.cart_pos.x > 1.0
+	var near_wall: bool = absf(Game.cart_pos.y) < FZ + 9.0 and Game.end_dist(Game.cart_pos.x) > 1.0
 	rolling = Game.cart_lv >= 4 and near_wall and can_aim() and held
 	if rolling:
 		top = min(top, 11.0 * Game.speed_mult())
@@ -1037,7 +1182,7 @@ func _cart(dt: float, mv: Vector2) -> void:
 	global_position = Vector3(old.x, 0.05, old.y)
 	move_and_slide()
 	var p := global_position
-	p.x = clampf(p.x, -36.0, Game.LINE_LEN - 4.0)
+	p.x = clampf(p.x, Game.X0 - 36.0, Game.X1 + 36.0)
 	p.z = clampf(p.z, -FZ - 64.0, FZ + 64.0)
 	# 벽·건물은 충돌체가 막는다. 혹시 뚫고 들어갔으면 제자리로 돌린다
 	if not Game.free_at(p.x, p.z, 0.7) and Game.free_at(old.x, old.y, 0.7):
@@ -1102,6 +1247,7 @@ func _fill() -> void:
 	q.tool = Game.tool
 	q.bob = _bob
 	q.side = side
+	q.pal = Game.pal if Game.cats.has(Game.pal) and Game.cats.size() >= Game.CAT_PAL_NEED else -1
 	q.hat = Game.hat if Game.hat_on(Game.hat) else 0
 	q.kegs = Game.keg_n
 	q.drunk = Game.drunk
@@ -1117,12 +1263,13 @@ func _camera(dt: float) -> void:
 		if _step > 2.3:
 			_step = 0.0
 			Game.sound.emit("step")
-	v.origin += v.basis.y * (sin(_bob) * 0.022 - _dip)
-	_sway = lerpf(_sway, float(Game.drunk), minf(1.0, dt * 1.5))
+	if Game.opt["shake"]:
+		v.origin += v.basis.y * (sin(_bob) * 0.022 - _dip)
+	_sway = lerpf(_sway, float(Game.drunk) * (1.0 if Game.opt["shake"] else 0.3), minf(1.0, dt * 1.5))
 	if _sway > 0.02:   # 취기: 화면이 천천히 기울고 시선이 흐른다
 		var tt := Time.get_ticks_msec() * 0.001
 		v.basis = v.basis * Basis(Vector3.BACK, sin(tt * 0.83) * 0.020 * _sway) * Basis(Vector3.UP, sin(tt * 0.61 + 1.0) * 0.016 * _sway) * Basis(Vector3.RIGHT, sin(tt * 0.97) * 0.011 * _sway)
-	if mode == Mode.CART:
+	if mode == Mode.CART and Game.opt["shake"]:
 		v.origin.y += sin(Time.get_ticks_msec() * 0.045) * 0.0035 * clampf(abs(cart_v) / 20.0, 0.0, 1.5)
 	if _blend > 0.0:
 		_blend = max(0.0, _blend - dt / 0.45)

@@ -11,6 +11,7 @@ var body: VBoxContainer
 var suits: Array = []
 var _built := ""
 var direct := false           # 직접 연결 칸을 펼쳤다
+var closed := Callable()      # 시작 화면에서 열었을 때 닫기 단추가 할 일
 
 func _ready() -> void:
 	var sb := StyleBoxFlat.new()
@@ -35,7 +36,7 @@ func _ready() -> void:
 	var t: Label = _lab("함께하기", 26, true)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(t)
-	head.add_child(_btn("닫기 (P)", func(): hud.close_all()))
+	head.add_child(hud.tie(_btn("", func(): closed.call() if closed.is_valid() else hud.close_all()), "닫기 (P)"))
 	# 나
 	var me := HBoxContainer.new()
 	me.add_theme_constant_override("separation", 10)
@@ -80,6 +81,7 @@ func _ready() -> void:
 		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		s.custom_minimum_size.y = 26
+		s.add_theme_stylebox_override("focus", hud.focus_sb)
 		s.value_changed.connect(func(x: float):
 			Game.set(d[1], x)
 			Game.save_settings())
@@ -111,7 +113,6 @@ func _btn(t: String, act: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
 	b.add_theme_font_size_override("font_size", 16)
-	b.focus_mode = Control.FOCUS_NONE
 	hud._style_button(b)
 	b.pressed.connect(act)
 	return b

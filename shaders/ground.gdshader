@@ -4,6 +4,8 @@ uniform sampler2D noise_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool displaced = true;
 uniform vec2 center = vec2(0.0);
 uniform vec3 pads[8];
+uniform float x0 = -85000.0;   // 벽의 서쪽 끝(바다 쪽)
+uniform float x1 = 85000.0;    // 동쪽 끝
 uniform vec3 sand_lo : source_color = vec3(0.68, 0.52, 0.36);
 uniform vec3 sand_hi : source_color = vec3(0.87, 0.73, 0.55);
 uniform vec3 concrete : source_color = vec3(0.60, 0.57, 0.53);
@@ -17,14 +19,14 @@ float vn(vec2 p) {
 	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	return mix(mix(h1(i), h1(i + vec2(1.0, 0.0)), u.x), mix(h1(i + vec2(0.0, 1.0)), h1(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-float shore(vec2 p) { return p.x + (vn(p / 34.0) - 0.5) * 14.0; }
+float shore(vec2 p) { return p.x - x0 + (vn(p / 34.0) - 0.5) * 14.0; }
 float height(vec2 p) {
 	float area = smoothstep(168.0, 460.0, abs(p.y));
 	float near_c = 1.0 - smoothstep(900.0, 1350.0, distance(p, center));
 	vec2 q = p + vec2(vn(p / 260.0), vn(p / 260.0 + 7.3)) * 130.0;
 	float a = 1.0 - abs(2.0 * vn(vec2(q.x / 520.0, q.y / 165.0)) - 1.0);
 	float b = 1.0 - abs(2.0 * vn(vec2(q.x / 180.0 + 3.0, q.y / 66.0)) - 1.0);
-	float h = (a * a * 24.0 + b * b * 5.0 + vn(p / 42.0) * 0.9) * area * near_c * smoothstep(-40.0, 120.0, p.x);
+	float h = (a * a * 24.0 + b * b * 5.0 + vn(p / 42.0) * 0.9) * area * near_c * smoothstep(-40.0, 120.0, p.x - x0);
 	h -= 3.4 * (1.0 - smoothstep(-82.0, -52.0, shore(p)));
 	return h;
 }
@@ -59,6 +61,15 @@ void fragment() {
 	vec3 sn = normalize(n + vec3(0.35, 0.0, 1.0) * rip * 0.20 * fade + vec3(n2 - 0.5, 0.0, texture(noise_tex, p * 0.31 + 0.5).g - 0.5) * 0.22 * exp(-dist * 0.012));
 	vec3 sand = mix(sand_lo, sand_hi, clamp(n0 * 0.45 + n1 * 0.30 + n2 * 0.25, 0.0, 1.0));
 	sand *= 0.93 + 0.07 * sin(ph) * fade;
+	// 멀리서 내려다보면 되풀이 무늬가 보이므로, 멀수록 반복 없는 큰 모래 물결로 바꾼다
+	float away = smoothstep(260.0, 1500.0, dist);
+	if (away > 0.0) {
+		vec2 q = p + vec2(vn(p / 700.0), vn(p / 700.0 + 9.1)) * 420.0;
+		float r1 = 1.0 - abs(2.0 * vn(vec2(q.x / 1500.0, q.y / 420.0)) - 1.0);
+		float r2 = 1.0 - abs(2.0 * vn(vec2(q.x / 520.0 + 3.0, q.y / 170.0)) - 1.0);
+		float big = vn(p / 5200.0) * 0.45 + r1 * r1 * 0.40 + r2 * r2 * 0.22;
+		sand = mix(sand, mix(sand_lo, sand_hi, clamp(big, 0.0, 1.0)) * (0.90 + 0.16 * r1), away);
+	}
 	float wet = 1.0 - smoothstep(-58.0, -46.0, shore(p));
 	sand = mix(sand, sand * vec3(0.52, 0.50, 0.50), wet);
 	vec3 col = sand;
@@ -69,7 +80,8 @@ void fragment() {
 
 	// 벽 앞 보도 (z 100~108)
 	float az = abs(p.y);
-	float ap = step(99.0, az) * (1.0 - smoothstep(107.7, 108.0, az)) * step(-4.0, p.x);
+	float ex = min(p.x - x0, x1 - p.x);   // 가까운 벽 끝에서 안쪽으로 들어온 거리
+	float ap = step(99.0, az) * (1.0 - smoothstep(107.7, 108.0, az)) * step(-4.0, ex);
 	// 건물 터
 	float pad = 0.0, ring = 0.0;
 	for (int i = 0; i < 8; i++) {
@@ -92,8 +104,8 @@ void fragment() {
 		rough = mix(rough, 0.72, k);
 		nn = normalize(mix(nn, vec3(0.0, 1.0, 0.0) + vec3(n2 - 0.5, 0.0, 0.5 - n2) * 0.06, k));
 	}
-	// 작업 도로 (|z| 109~117). 서쪽 끝을 돌아 두 벽을 잇는다
-	vec2 bq = vec2(-21.0 - p.x, az - 113.0) + 16.0;
+	// 작업 도로 (|z| 109~117). 양쪽 끝을 돌아 두 벽을 잇는다
+	vec2 bq = vec2(-21.0 - ex, az - 113.0) + 16.0;
 	float rz = length(max(bq, 0.0)) + min(max(bq.x, bq.y), 0.0) - 16.0;
 	float along = (bq.x > 0.0 && az < 97.0) ? p.y : p.x;
 	float road = 1.0 - smoothstep(3.9, 4.15, abs(rz));
@@ -112,8 +124,8 @@ void fragment() {
 	}
 	// 벽을 뚫은 통로와 그 앞뒤로 이어지는 길(1 km마다, 폭 9 m), 서문으로 들어가는 두 갈래 길
 	float gx = mod(p.x - 235.0 + 500.0, 1000.0) - 500.0;
-	float cross_r = (1.0 - smoothstep(4.4, 4.6, abs(gx))) * step(76.0, az) * step(az, 110.5) * step(0.0, p.x);
-	float west = (1.0 - smoothstep(4.4, 4.6, abs(az - 17.5))) * step(-19.0, p.x) * step(p.x, 0.0);
+	float cross_r = (1.0 - smoothstep(4.4, 4.6, abs(gx))) * step(76.0, az) * step(az, 110.5) * step(0.0, ex);
+	float west = (1.0 - smoothstep(4.4, 4.6, abs(az - 17.5))) * step(-19.0, ex) * step(ex, 0.0);
 	float lane = max(cross_r, west);
 	if (lane > 0.0) {
 		float ln = cross_r > 0.0 ? abs(gx) : abs(az - 17.5);
@@ -127,7 +139,7 @@ void fragment() {
 		nn = normalize(mix(nn, vec3(0.0, 1.0, 0.0) + vec3(n2 - 0.5, 0.0, 0.5 - n2) * 0.10, k));
 	}
 	// 두 장벽 사이 도시 바닥: 가운데 수로, 산책로, 차도, 인도. 수로 다리는 100 m마다, 통로 앞은 네거리
-	if (az < 76.0 && p.x > 0.0) {
+	if (az < 76.0 && ex > 0.0) {
 		float bx = abs(mod(p.x - 35.0 + 50.0, 100.0) - 50.0);
 		float cross_c = 1.0 - step(4.5, abs(gx));
 		vec2 g = abs(fract(p / 1.5 + 0.5) - 0.5) * 1.5;

@@ -12,6 +12,7 @@ func _ready() -> void:
 	world.hud.help.visible = false
 	Game.nick = a.get("name", "방장")
 	Game.tod = 12.0
+	Game.opt["cut"] = false
 	if a["net"] == "host":
 		_host()
 	elif a["net"] == "busyhost":
@@ -49,7 +50,7 @@ func sum() -> String:   # 유리 상태 요약. 모두 같아야 한다
 	for k in pk:
 		h = hash([h, k, Game.partial[k]])
 		n += Game.partial_n[k]
-	return "%d/%d/%d/%d" % [hk.size(), pk.size(), n, h]
+	return "%d/%d/%d/%d/%d" % [hk.size(), pk.size(), n, h, Game.tot_n]
 
 func stand(x: float, z: float) -> void:
 	world.player.place(Vector3(x, 0.1, z))
@@ -122,6 +123,14 @@ func _host() -> void:
 	Game.robots[3] = 40
 	await until(func(): return Game.front_n >= 6, 40.0)
 	Game.robots[3] = 0
+	# 초대형 장비: 참가자가 쏘면 모두의 유리에서 같은 구간이 닦인다(본대가 지나간 자리와 일부러 겹친다)
+	Game.hand_cleaned = 5000.0
+	Game.mega_lv = [1, 1, 0, 0]
+	var a0: float = Game.area_done()
+	ok("참가자가 쏜 초대형 장비가 닦는다", await until(func(): return world.mega.runs.size() == 1, 40.0))
+	await until(func(): return world.mega.runs.is_empty(), 40.0)
+	ok("닦인 만큼 면적이 는다 (%.0f m²)" % (Game.area_done() - a0), Game.area_done() - a0 > 30000.0)
+	ok("참가자가 만난 고양이가 도감에 오른다", await until(func(): return Game.cats.has(3), 20.0))
 	await secs(4.0)
 	print("NET-SUM2 %s col%d" % [sum(), Game.front_n])
 	await until(func(): return Net.peers.size() == 1, 40.0)
@@ -215,7 +224,15 @@ func _join() -> void:
 	ok("전선 동기화", await until(func(): return Game.front_n >= 6, 60.0))
 	await secs(2.0 + 0.0)
 	await until(func(): return Game.robots[3] == 0, 40.0)
-	await secs(1.0)
+	await until(func(): return Game.mega_lv[0] == 1, 40.0)
+	if slot == 1:
+		await secs(1.0)
+		Game.order("fire", 0 + 100 * 8632)
+		Game.order("cat", 3)
+	ok("초대형 장비가 내 화면에서도 훑는다", await until(func(): return world.mega.runs.size() == 1, 40.0))
+	await until(func(): return world.mega.runs.is_empty(), 40.0)
+	ok("고양이 도감이 같다", await until(func(): return Game.cats.has(3), 20.0))
+	await secs(2.0)
 	print("NET-SUM2 %s col%d" % [sum(), Game.front_n])
 	await secs(1.0)
 	var w0: float = Net.wage

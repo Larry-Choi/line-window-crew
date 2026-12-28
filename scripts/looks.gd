@@ -138,6 +138,18 @@ func model(path: String, parent: Node, pos: Vector3, scl: float, yaw_deg := 0.0)
 	return n
 
 # 움직이지 않는 조각들을 재질별로 한 메시로 합친다. 그리기 횟수가 조각 수가 아니라 재질 수만큼만 든다
+# 순서표가 있는 메시와 없는 메시를 섞어 합치면 없는 쪽이 사라진다. 합치기 전에 모두 순서표를 붙인다
+var _idx := {}
+func _indexed(m: Mesh) -> Mesh:
+	if not (m is ArrayMesh) or (m as ArrayMesh).surface_get_array_index_len(0) > 0:
+		return m
+	if not _idx.has(m):
+		var st := SurfaceTool.new()
+		st.create_from(m, 0)
+		st.index()
+		_idx[m] = st.commit()
+	return _idx[m]
+
 func bake(root: Node3D, keep: Array = []) -> void:
 	var groups := {}
 	var gone: Array = []
@@ -151,7 +163,7 @@ func bake(root: Node3D, keep: Array = []) -> void:
 				if not groups.has(key):
 					groups[key] = [c, SurfaceTool.new()]
 					groups[key][1].begin(Mesh.PRIMITIVE_TRIANGLES)
-				(groups[key][1] as SurfaceTool).append_from(c.mesh, 0, t2)
+				(groups[key][1] as SurfaceTool).append_from(_indexed(c.mesh), 0, t2)
 				gone.append(c)
 			self_.call(self_, c, t2)
 	walk.call(walk, root, Transform3D.IDENTITY)
@@ -170,7 +182,7 @@ func bake(root: Node3D, keep: Array = []) -> void:
 			g.mesh = null
 
 func set_layer(n: Node, bits: int) -> void:
-	if n is VisualInstance3D:
+	if n is VisualInstance3D and not (n is Label3D and n.fixed_size):   # 안내 이름표는 제 층(8)을 지킨다
 		n.layers = bits
 	for c in n.get_children():
 		set_layer(c, bits)
@@ -605,6 +617,95 @@ func jetpack() -> Node3D:
 			var c := cyl(f, 0.004, q[1], Vector3(0, -q[1] * 0.5, 0), q[2], Vector3.UP, q[0], 14)
 			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		f.visible = false
+	return g
+
+# ── 고양이: 자세별 몸(assets/models/cat, tools/models/cat.py로 만든다)에 머리·꼬리·다리를 붙인다. 앞은 -Z ──
+const CAT := preload("res://shaders/cat.gdshader")
+const COATS := [   # [바탕, 줄, 얼룩, 흰 정도, 줄 정도, 얼룩 정도, 눈]
+	[Color(0.88, 0.50, 0.19), Color(0.66, 0.29, 0.07), Color(0.1, 0.1, 0.1), 0.9, 1.0, 0.0, Color(0.45, 0.62, 0.12)],
+	[Color(0.075, 0.075, 0.085), Color(0.05, 0.05, 0.06), Color(0.1, 0.1, 0.1), 1.0, 0.0, 0.0, Color(0.78, 0.66, 0.10)],
+	[Color(0.94, 0.91, 0.86), Color(0.94, 0.91, 0.86), Color(0.10, 0.08, 0.07), 0.6, 0.0, 1.0, Color(0.38, 0.62, 0.22)],
+	[Color(0.050, 0.050, 0.060), Color(0.04, 0.04, 0.05), Color(0.1, 0.1, 0.1), 0.0, 0.0, 0.0, Color(0.92, 0.72, 0.10)],
+	[Color(0.95, 0.94, 0.91), Color(0.95, 0.94, 0.91), Color(0.9, 0.9, 0.9), 1.0, 0.0, 0.0, Color(0.20, 0.52, 0.86)],
+	[Color(0.47, 0.43, 0.38), Color(0.14, 0.12, 0.11), Color(0.1, 0.1, 0.1), 0.75, 1.0, 0.0, Color(0.52, 0.66, 0.16)],
+	[Color(0.86, 0.77, 0.64), Color(0.80, 0.70, 0.56), Color(0.20, 0.13, 0.10), 0.0, 0.3, 0.0, Color(0.16, 0.50, 0.90)],
+	[Color(0.36, 0.39, 0.44), Color(0.30, 0.33, 0.38), Color(0.1, 0.1, 0.1), 0.0, 0.5, 0.0, Color(0.86, 0.60, 0.12)],
+]
+const CAT_NECK := {"sit": Vector3(0, 0.262, -0.078), "loaf": Vector3(0, 0.150, -0.140), "sleep": Vector3(0.082, 0.066, -0.100), "stand": Vector3(0, 0.247, -0.172)}
+var _cat_mesh := {}
+
+func _cat_part(n: String) -> Mesh:
+	if not _cat_mesh.has(n):
+		var s: Node = load("res://assets/models/cat/%s.glb" % n).instantiate()
+		_cat_mesh[n] = (s.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
+		s.free()
+	return _cat_mesh[n]
+
+func cat(coat: int, pose: String) -> Node3D:
+	var g := Node3D.new()
+	g.scale = Vector3.ONE * 1.35
+	var q: Array = COATS[coat % COATS.size()]
+	var m := ShaderMaterial.new()
+	m.shader = CAT
+	m.set_shader_parameter("base", q[0])
+	m.set_shader_parameter("stripe", q[1])
+	m.set_shader_parameter("patch_c", q[2])
+	m.set_shader_parameter("k_white", q[3])
+	m.set_shader_parameter("k_stripe", q[4])
+	m.set_shader_parameter("k_patch", q[5])
+	var add := func(p: Node3D, n: String, at: Vector3, mt: Material) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _cat_part(n)
+		mi.material_override = mt
+		mi.position = at
+		p.add_child(mi)
+		return mi
+	var body: MeshInstance3D = add.call(g, pose, Vector3.ZERO, m)
+	body.name = "Body"
+	if coat == 6:   # 샴: 얼굴·다리·꼬리만 짙다
+		m = m.duplicate()
+		m.set_shader_parameter("base", Color(0.24, 0.16, 0.12))
+		m.set_shader_parameter("stripe", Color(0.18, 0.12, 0.09))
+	var hd := Node3D.new()
+	hd.name = "Head"
+	hd.position = CAT_NECK[pose]
+	g.add_child(hd)
+	add.call(hd, "head", Vector3.ZERO, m)
+	var shut: bool = pose == "sleep"
+	var ey := pbr(q[6], 0.08, 0.0, 0.25)
+	var bk := pbr(Color(0.01, 0.01, 0.012), 0.05)
+	for sx in [-1.0, 1.0]:
+		var e := Node3D.new()
+		e.name = "Eye%d" % (0 if sx < 0.0 else 1)
+		e.position = Vector3(sx * 0.0315, 0.0655, -0.0905)
+		e.rotation = Vector3(-0.10, -sx * 0.30, 0.0)
+		hd.add_child(e)
+		ball(e, 0.0165, Vector3.ZERO, ey, Vector3(1.0, 1.0, 0.62))
+		ball(e, 0.0105, Vector3(0, 0, -0.0062), bk, Vector3(0.66, 1.12, 0.55))
+		ball(e, 0.0026, Vector3(0.004, 0.0055, -0.0122), pbr(Color.WHITE, 0.2, 0.0, 1.5))
+		if shut:
+			e.scale = Vector3(1.05, 0.10, 0.9)
+		for i in 3:   # 수염
+			var w := rod(hd, Vector3(sx * 0.026, 0.034 - i * 0.004, -0.106), Vector3(sx * 0.098, 0.046 - i * 0.017, -0.098 + i * 0.004), 0.0007, pbr(Color(0.93, 0.93, 0.92), 0.5))
+			w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			w.set_meta("whisker", true)
+		for q2 in e.get_children():
+			q2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			q2.visibility_range_end = 45.0
+	var keep: Array = []
+	for c in hd.get_children():
+		if not c.has_meta("whisker"):
+			keep.append(c)
+	bake(hd, keep)   # 수염은 한 메시로
+	hd.get_child(hd.get_child_count() - 1).visibility_range_end = 30.0
+	if shut:
+		hd.rotation = Vector3(-0.10, 0.95, 0.30)
+	if pose == "stand":
+		for i in 4:
+			var l: MeshInstance3D = add.call(g, "leg", Vector3(-0.036 if i % 2 == 0 else 0.036, 0.180, -0.110 if i < 2 else 0.128), m)
+			l.name = "Leg%d" % i
+		var t: MeshInstance3D = add.call(g, "tail", Vector3(0, 0.225, 0.165), m)
+		t.name = "Tail"
 	return g
 
 # ── 분실물 상자 ──

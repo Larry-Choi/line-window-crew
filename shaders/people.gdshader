@@ -5,7 +5,6 @@ render_mode cull_disabled;
 uniform float cx = 0.0;        // 이 묶음이 놓인 월드 x
 uniform float span = 320.0;
 uniform float crowd = 0.5;      // 지금 거리에 나온 비율(시간대)
-uniform float east = 170000.0;  // 도시가 끝나는 x
 varying vec3 col;
 vec3 hue(float t) { return 0.50 + 0.42 * cos(6.2831 * (t + vec3(0.0, 0.33, 0.67))); }
 void vertex() {
@@ -30,7 +29,7 @@ void vertex() {
 	NORMAL = vec3(-NORMAL.z * dir, NORMAL.y, NORMAL.x * dir);
 	// 도시 밖(서쪽 바다와 모래밭, 동쪽 끝)과 지금 집에 있는 사람은 그리지 않는다
 	float wx = at + cx;
-	if (wx < 5.0 || wx > east - 5.0 || fract(k.x * 57.3 + k.w * 11.9) > crowd) { VERTEX = vec3(0.0); }
+	if (abs(wx) > 84995.0 || fract(k.x * 57.3 + k.w * 11.9) > crowd) { VERTEX = vec3(0.0); }
 	vec3 shirt = mix(hue(k.w), vec3(0.90, 0.88, 0.83), step(0.62, fract(k.w * 9.1)));
 	vec3 pants = mix(vec3(0.10, 0.12, 0.17), vec3(0.45, 0.38, 0.30), step(0.5, fract(k.w * 5.3)));
 	if (fract(k.w * 9.1) > 0.80) { pants = shirt * 0.95; }     // 긴 흰 옷

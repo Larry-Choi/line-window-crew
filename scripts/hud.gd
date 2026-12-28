@@ -46,15 +46,45 @@ var menu: PanelContainer
 var team_box: PanelContainer
 var team_l: Array = []
 var tr: PanelContainer
-var map_box: Control
-var _map_img: Image
-var _map_tex: ImageTexture
+var zmap: PanelContainer      # 구역 지도(Tab)
+var here_l: Label             # 지금 있는 구역과 판의 진행도
+var here_b: ProgressBar
 var _map_t := 0.0
-var _map_c0 := 0
-var _map_r0 := 0
-var _map_l: Label
-const MAP_C := 60          # 지도에 보이는 열과 행(한 칸 = 10 m 섹터)
-const MAP_R := 20
+var pause_p: PanelContainer   # 일시정지 메뉴
+var settings: PanelContainer  # 설정 창
+var _tied: Array = []         # [글자 달린 것, 기본 키로 쓴 글]. 키나 장치가 바뀌면 다시 쓴다
+var focus_sb: StyleBoxFlat    # 패드로 고른 단추의 테두리
+
+# 안내 글을 붙인다. 글 속의 키 이름은 지금 키(패드면 버튼)로 바뀌어 보인다
+func tie(n: Control, text: String) -> Control:
+	n.set("text", Keys.hint(text))
+	_tied.append([n, text])
+	return n
+
+func _retie() -> void:
+	for i in range(_tied.size() - 1, -1, -1):
+		if is_instance_valid(_tied[i][0]):
+			_tied[i][0].set("text", Keys.hint(_tied[i][1]))
+		else:
+			_tied.remove_at(i)
+	focus_sb.border_color = Color(HIVIS, 1.0 if Keys.pad else 0.0)
+	if Keys.pad:
+		for p in [settings, pause_p, menu, shop]:
+			if p.visible and not zmap.visible:
+				focus_in(p)
+				break
+	_refresh_shop()
+
+func focus_in(p: Node) -> void:   # 패드로 열었으면 첫 단추를 고른다
+	if not Keys.pad:
+		return
+	var o := get_viewport().gui_get_focus_owner()
+	if o and p.is_ancestor_of(o) and o.is_visible_in_tree():
+		return
+	for b in p.find_children("*", "Control", true, false):
+		if (b is Button or b is Slider) and b.focus_mode == Control.FOCUS_ALL and b.is_visible_in_tree() and not (b is Button and b.disabled):
+			b.grab_focus()
+			return
 
 func _panel(alpha := 0.88, pad := 12) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -73,6 +103,13 @@ func _lab(text: String, size: int, col := Color.WHITE, bold := false) -> Label:
 	return l
 
 func _ready() -> void:
+	layer = 2
+	focus_sb = StyleBoxFlat.new()
+	focus_sb.draw_center = false
+	focus_sb.set_border_width_all(4)
+	focus_sb.set_corner_radius_all(7)
+	focus_sb.set_expand_margin_all(3)
+	focus_sb.border_color = Color(HIVIS, 0.0)
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -162,7 +199,12 @@ func _ready() -> void:
 	v2.add_child(prog_l)
 	prog_sub = _lab("", 13, Color(1.0, 0.85, 0.66))
 	v2.add_child(prog_sub)
-	_build_map(v2)
+	here_l = _lab("", 14, Color.WHITE, true)
+	v2.add_child(here_l)
+	here_b = _bar(Color(0.40, 0.80, 0.95), 7)
+	here_b.custom_minimum_size.x = 300
+	v2.add_child(here_b)
+	v2.add_child(tie(_lab("", 13, MUTE), "Tab: 구역 지도 · 열차 · 초대형 장비"))
 	# 그 아래: 의뢰
 	job_box = PanelContainer.new()
 	var jb := _panel(0.90)
@@ -258,105 +300,29 @@ func _ready() -> void:
 	menu = load("res://scripts/menu.gd").new()
 	menu.hud = self
 	root.add_child(menu)
+	zmap = load("res://scripts/zonemap.gd").new()
+	zmap.hud = self
+	root.add_child(zmap)
+	settings = load("res://scripts/settings.gd").new()
+	settings.hud = self
+	root.add_child(settings)
+	pause_p = load("res://scripts/pause.gd").new()
+	pause_p.hud = self
+	root.add_child(pause_p)
 	fade_r = ColorRect.new()
 	fade_r.color = Color(0.02, 0.03, 0.04, 0.0)
 	fade_r.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(fade_r)
 	for c in root.get_children():
-		if c != shop and c != menu:
+		if not c in [shop, menu, zmap, settings, pause_p]:
 			_ignore_mouse(c)
 	Game.toast.connect(show_toast)
-
-# 벽 지도: 내 둘레 600 × 200 m를 섹터 칸으로 펼친 그림. 닦인 섹터가 밝다
-func _build_map(v: VBoxContainer) -> void:
-	map_box = VBoxContainer.new()
-	map_box.add_theme_constant_override("separation", 2)
-	v.add_child(map_box)
-	_map_l = _lab("벽 지도 (Tab)", 12, MUTE)
-	map_box.add_child(_map_l)
-	_map_img = Image.create(MAP_C, MAP_R, false, Image.FORMAT_L8)
-	_map_tex = ImageTexture.create_from_image(_map_img)
-	var t := TextureRect.new()
-	t.name = "T"
-	t.texture = _map_tex
-	t.custom_minimum_size = Vector2(300, 100)
-	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	t.stretch_mode = TextureRect.STRETCH_SCALE
-	t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var sh := Shader.new()
-	sh.code = "shader_type canvas_item;\nvoid fragment(){ float k=texture(TEXTURE,UV).r; vec2 g=abs(fract(UV*vec2(60.0,20.0))-0.5); float line=step(0.42,max(g.x,g.y))*0.10; COLOR=vec4(mix(vec3(0.40,0.32,0.23),vec3(0.42,0.80,0.95),k)-line,1.0); }"
-	var m := ShaderMaterial.new()
-	m.shader = sh
-	t.material = m
-	map_box.add_child(t)
-	var o := Control.new()
-	o.name = "O"
-	o.set_anchors_preset(Control.PRESET_FULL_RECT)
-	o.draw.connect(_draw_map.bind(o))
-	t.add_child(o)
-
-func _refresh_map() -> void:
-	var p: Vector3 = player.feet() if player.mode != 3 else Vector3(world.crew._last.get(1, Vector3.ZERO).x, 0, 0)
-	var sd: int = player.side
-	var c: int = Game.col_of(clampf(p.x, 0.0, Game.LINE_LEN - 1.0), sd)
-	var lo: int = 0 if sd > 0 else Game.WCOLS
-	_map_c0 = clampi(c - MAP_C / 2, lo, lo + Game.WCOLS - MAP_C)
-	_map_r0 = clampi(int(maxf(0.0, p.y) / 10.0) - MAP_R / 3, 0, 50 - MAP_R)
-	_map_l.text = "벽 지도 (Tab)   폭 600 m · 높이 %d~%d m" % [_map_r0 * 10, (_map_r0 + MAP_R) * 10]
-	_map_img.fill(Color.BLACK)
-	var a := _map_c0
-	while a < _map_c0 + MAP_C:
-		var n: int = mini(1000 - a % 1000, _map_c0 + MAP_C - a)
-		_map_img.blit_rect(world.smap_img, Rect2i(a % 1000, (a / 1000) * 50 + _map_r0, n, MAP_R), Vector2i(a - _map_c0, 0))
-		a += n
-	for k in Game.partial_n:
-		var q: int = k / 50 - _map_c0
-		var rr: int = k % 50 - _map_r0
-		if q >= 0 and q < MAP_C and rr >= 0 and rr < MAP_R:
-			var f: float = float(Game.partial_n[k]) / Game.SEC_CELLS
-			_map_img.set_pixel(q, rr, Color(f, f, f))
-	for q in MAP_C:
-		if Game.in_front(_map_c0 + q):
-			_map_img.fill_rect(Rect2i(q, 0, 1, MAP_R), Color.WHITE)
-	_map_img.flip_y()
-	_map_tex.update(_map_img)
-
-func _draw_map(o: Control) -> void:
-	var sz := o.size
-	var sd: int = player.side
-	var pt := func(x: float, y: float) -> Vector2:
-		var cx: float = x / 10.0 if sd > 0 else Game.COLS - x / 10.0
-		return Vector2((cx - _map_c0) / MAP_C * sz.x, (1.0 - (y / 10.0 - _map_r0) / MAP_R) * sz.y)
-	var rc := Rect2(Vector2.ZERO, sz).grow(1.0)
-	for u in world.crew.units:
-		if u["side"] == sd and not u["new"]:
-			var q: Vector2 = pt.call(u["p"].x, u["p"].y)
-			if rc.has_point(q):
-				if u["k"] == 4:
-					o.draw_line(pt.call(u["p"].x, _map_r0 * 10.0), pt.call(u["p"].x, maxf(_map_r0 * 10.0, 50.0)), Color(1.0, 0.45, 0.10), 2.0)
-				else:
-					o.draw_circle(q, 2.4, Color(1.0, 0.45, 0.10))
-	for g in world.crew.guns:
-		if g["side"] == sd:
-			var q2: Vector2 = pt.call(g["x"], 2.0)
-			if rc.has_point(q2):
-				o.draw_rect(Rect2(q2 - Vector2(2, 4), Vector2(4, 4)), Color(0.25, 0.9, 1.0) if not g["idle"] else Color(1.0, 0.7, 0.1))
-	if not Game.flag.is_empty() and int(Game.flag["side"]) == sd:
-		var q3: Vector2 = pt.call(Game.flag["x"], Game.flag["y"])
-		if rc.has_point(q3):
-			o.draw_colored_polygon(PackedVector2Array([q3 + Vector2(0, -9), q3 + Vector2(8, -6), q3 + Vector2(0, -3)]), Color(0.3, 1.0, 0.35))
-			o.draw_line(q3, q3 + Vector2(0, -9), Color(0.3, 1.0, 0.35), 1.5)
-	for id in Net.avatars:
-		var av = Net.avatars[id]
-		if av.fresh and av.rig.s.side == sd:
-			var q4: Vector2 = pt.call(av.rig.s.feet().x, av.rig.s.feet().y)
-			if rc.has_point(q4):
-				o.draw_circle(q4, 3.4, av.tag.modulate)
-	var f: Vector3 = player.feet()
-	if player.mode != 3:
-		var me: Vector2 = pt.call(f.x, f.y + 1.0).clamp(Vector2.ZERO, sz)
-		o.draw_circle(me, 4.2, Color.BLACK)
-		o.draw_circle(me, 3.0, Color.WHITE)
+	Keys.changed.connect(_retie)
+	Game.fired.connect(func(_d, _s, _a, _b): zmap.queue_redraw())
+	Game.panel_done.connect(func(p: int, b: float):
+		if b > 0.0:
+			show_toast("판 완료: %.1f km 지점, 높이 %d~%d m · +%s 리얄" % [(p / 5 % 1700) * 0.1, p % 5 * 100, p % 5 * 100 + 100, Game.fmt(b)], true)
+			Game.sound.emit("job"))
 
 func _bar(col: Color, h: float) -> ProgressBar:
 	var b := ProgressBar.new()
@@ -370,6 +336,10 @@ func _bar(col: Color, h: float) -> ProgressBar:
 		sb.set_corner_radius_all(3)
 		b.add_theme_stylebox_override(st[0], sb)
 	return b
+
+func fade_in() -> void:   # 도입 영상이 끝나고 화면 표시가 스며든다
+	root.modulate.a = 0.0
+	create_tween().tween_property(root, "modulate:a", 1.0, 0.8)
 
 func fade() -> void:   # 멀리 옮겨 갈 때 화면을 잠깐 덮는다
 	fade_r.color.a = 1.0
@@ -404,6 +374,11 @@ func _draw_compass() -> void:
 			for s in world.city.stands:
 				if s["gate"] >= 0 and s["node"].position.z * player.side > 0.0:
 					add.call("휴게소", s["node"].position, Color(1.0, 0.76, 0.35))
+		var ns: Array = player.nearest_station()
+		if ns[1] < 700.0:
+			add.call("철도역", Vector3(Game.st_x(ns[0]), 0.0, player.side * (100.0 + world.city.ST_Z)), Color(0.55, 0.85, 1.0))
+		if player.side > 0 and absf(o.x - Game.CAT_HOME_POS.x) < 160.0:
+			add.call("쉼터", Game.CAT_HOME_POS, Color(1.0, 0.72, 0.78))
 	for h in world.hub_nodes:
 		if not player.in_city() and h["data"].get("side", 1) == player.side and Game.hub_open(h["data"]["id"]) and Vector2(h["pos"].x - o.x, h["pos"].z - o.z).length() < 260.0:
 			add.call(h["data"]["short"], h["pos"], Color(0.80, 0.86, 0.90))
@@ -475,7 +450,7 @@ func _build_shop() -> void:
 	shop_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(shop_title)
 	var x := Button.new()
-	x.text = "닫기 (E)"
+	tie(x, "닫기 (E)")
 	_style_button(x)
 	x.pressed.connect(close_shop)
 	head.add_child(x)
@@ -492,33 +467,52 @@ func _ignore_mouse(n: Node) -> void:
 
 func _build_help() -> void:
 	help = PanelContainer.new()
-	help.add_theme_stylebox_override("panel", _panel(0.92, 20))
+	help.add_theme_stylebox_override("panel", _panel(0.94, 20))
 	help.set_anchors_preset(Control.PRESET_CENTER)
 	help.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	help.grow_vertical = Control.GROW_DIRECTION_BOTH
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	help.visible = false
 	root.add_child(help)
 	var v := VBoxContainer.new()
 	help.add_child(v)
 	v.add_child(_lab("더 라인 유리창 닦이", 28, Color.WHITE, true))
-	v.add_child(_lab("걸레 한 장으로 시작합니다. 두 장벽의 바깥 유리 1억 7천만 m².", 16, MUTE))
+	v.add_child(_lab("걸레 한 장으로 벽 한가운데서 시작합니다. 두 장벽의 바깥 유리 1억 7천만 m².", 16, MUTE))
 	for t in [
-		"WASD 이동 · Shift 달리기 · 마우스 왼쪽을 누른 채 유리를 문지르면 닦입니다",
-		"시점: 방향키, 또는 마우스 오른쪽 버튼을 누른 채 끌기 · 휠: 시야각",
+		"WASD: 이동 · Shift: 달리기 · 왼쪽 버튼을 누른 채 유리를 문지르면 닦입니다",
 		"통이 차면 T로 트럭을 부르고, 트럭 옆에서 E를 눌러 비웁니다. 비워야 돈이 됩니다",
-		"쉬지 않고 닦으면 콤보, 높이 올라갈수록 단가가 오릅니다. 황금 얼룩을 닦으면 러시",
-		"E: 건물·곤돌라·카트·창문 드나들기 · R: 곤돌라 부르기 · C: 카트 부르기",
+		"쉬지 않고 닦으면 콤보, 높이 올라갈수록 단가가 오릅니다. 100 m 판을 끝내면 판 보너스",
+		"E: 건물·곤돌라·카트·창문·역·고양이 · R: 곤돌라 부르기 · C: 카트 부르기",
 		"V: 의뢰 수락 · Q: 정산 캡슐 던지기 · F: 흡착 부츠 · Space: 점프, 높은 곳에서 활공",
 		"Y: 살수 포탑 세우기·거두기 · Z: 물결포(누르고 있다가 놓기) · J: 로봇 작업 깃발",
-		"벽을 뚫은 통로(235 m 지점부터 1 km마다)로 도시와 건너편 북벽에 갑니다. 카트도 지나갑니다",
-		"북벽은 때가 굳어 단가가 1.5배 · 도시에는 맥줏집, 모자 가게, 노점, 고속철역",
-		"350 m 지점 비행 격납고(손으로 3,000 m²): 제트팩(공중에서 Space), 비행선(K로 부르기)",
+		"Tab: 구역 지도. 구역마다 얼마나 닦았는지 보고, 역에서는 열차를 타고, 초대형 장비를 쏩니다",
+		"10 km 구역 하나를 다 닦으면 그 보너스가 두 벽 전체에 걸립니다. 뒤로 갈수록 한 번에 크게 닦입니다",
+		"벽을 뚫은 통로(1 km마다)로 도시와 건너편 북벽에 갑니다. 북벽은 단가가 1.5배",
+		"350 m 앞 비행 격납고(손으로 3,000 m²): 제트팩(공중에서 Space), 비행선(K로 부르기)",
+		"고양이를 만나면 E로 쓰다듬으세요. 손값이 오르고, 골골송이 콤보를 지켜 줍니다",
 		"M: 마우스 방식(원격 접속이면 커서, 직접 앉아서 하면 고정이 편합니다)",
-		"P: 함께하기(멀티)와 음량 · X: 손 흔들기, 함께할 때는 동료에게 위치 신호",
-		"G: 그래픽 · N: 소리 · B: 배경음악 · Tab: 벽 지도 · H: 이 안내 여닫기",
+		"P: 함께하기(멀티) · X: 손 흔들기, 함께할 때는 동료에게 위치 신호 · Esc: 메뉴와 설정",
 	]:
-		v.add_child(_lab("·  " + t, 16))
-	v.add_child(_lab("클릭하거나 H를 눌러 시작", 15, Color(1.0, 0.85, 0.66), true))
+		v.add_child(tie(_lab("", 16), "·  " + t))
+	v.add_child(tie(_lab("", 15, Color(1.0, 0.85, 0.66), true), "H로 여닫습니다"))
+
+func card() -> StyleBoxFlat:   # 밝은 창 바탕
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.96, 0.97, 0.98)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(18)
+	sb.border_width_top = 8
+	sb.border_color = HIVIS
+	return sb
+
+func big_button(t: String, act: Callable) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 17)
+	_style_button(b)
+	b.pressed.connect(act)
+	return b
 
 func _btn_box(bg: Color, border: Color, left := 1) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -535,7 +529,7 @@ func _style_button(b: Button) -> void:
 	b.add_theme_stylebox_override("hover", _btn_box(Color(1.0, 0.95, 0.92), HIVIS, 5))
 	b.add_theme_stylebox_override("pressed", _btn_box(Color(1.0, 0.88, 0.82), HIVIS, 5))
 	b.add_theme_stylebox_override("disabled", _btn_box(Color(0.93, 0.94, 0.95), Color(0.78, 0.81, 0.84)))
-	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_stylebox_override("focus", focus_sb)
 	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(st, INK)
 	b.add_theme_color_override("font_disabled_color", Color(0.42, 0.48, 0.52))
@@ -546,7 +540,7 @@ func show_toast(text: String, gold := false) -> void:
 	sb.border_width_left = 5
 	sb.border_color = Color(1.0, 0.76, 0.1) if gold else HIVIS
 	p.add_theme_stylebox_override("panel", sb)
-	p.add_child(_lab(text, 16))
+	p.add_child(_lab(Keys.hint(text), 16))
 	toasts.add_child(p)
 	if toasts.get_child_count() > 3:
 		toasts.get_child(0).queue_free()
@@ -584,6 +578,39 @@ func open_shop(id: String, title: String) -> void:
 	player.shop_open = true
 	player.capture(false)
 	_refresh_shop()
+	focus_in.call_deferred(shop_list)
+
+func _open_panel(p: Control) -> void:   # 가운데 창 하나를 연다(일시정지, 설정)
+	close_all()
+	help.visible = false
+	p.open(true)
+	player.shop_open = true
+	player.capture(false)
+	focus_in.call_deferred(p)
+
+func toggle_pause() -> void:
+	if pause_p.visible:
+		close_all()
+	else:
+		_open_panel(pause_p)
+
+func open_settings() -> void:
+	_open_panel(settings)
+
+func back() -> void:   # Esc·Ⓑ: 설정에서는 메뉴로, 나머지는 닫는다
+	if settings.visible and not settings.busy():
+		_open_panel(pause_p)
+	elif not settings.visible:
+		close_all()
+
+func toggle_map() -> void:
+	var on: bool = not zmap.visible
+	close_all()
+	help.visible = false
+	if on:
+		zmap.open(true)
+		player.shop_open = true
+		player.capture(false)
 
 func toggle_menu() -> void:
 	var on: bool = not menu.visible
@@ -593,17 +620,26 @@ func toggle_menu() -> void:
 		menu.open(true)
 		player.shop_open = true
 		player.capture(false)
+		focus_in.call_deferred(menu)
 
 func close_all() -> void:
 	if menu.visible:
 		menu.open(false)
+	if zmap.visible:
+		zmap.open(false)
+	for p in [settings, pause_p]:
+		if p.visible:
+			p.open(false)
 	close_shop()
 
 func close_shop() -> void:
 	shop.visible = false
 	shop_id = ""
 	player.shop_open = false
-	player.capture(true)
+	var fo := get_viewport().gui_get_focus_owner()
+	if fo and root.is_ancestor_of(fo):
+		fo.release_focus()
+	player.capture(not player.frozen)
 
 func _press(idx: int) -> void:
 	var items := _items()
@@ -621,11 +657,30 @@ func _refresh_shop() -> void:
 			_rows[i].visible = false
 			continue
 		var it: Dictionary = items[i]
-		_rows[i].text = "%s\n%s" % [it["title"], it["note"]]
+		_rows[i].text = Keys.hint("%s\n%s" % [it["title"], it["note"]])
 		_rows[i].disabled = not it["can"]
 
 func _row(title: String, note: String, can: bool, act: Callable) -> Dictionary:
 	return {"title": title, "note": note, "can": can, "act": act}
+
+func _next_pal(d: int) -> int:   # 만난 고양이 가운데 다음 차례(-1이면 혼자)
+	var ids: Array = Game.cats.duplicate()
+	ids.sort()
+	var i: int = ids.find(Game.pal) + d
+	return ids[i] if i >= 0 and i < ids.size() else -1
+
+func _cat_clue(i: int) -> String:   # 아직 못 만난 고양이가 있는 곳
+	var c: Dictionary = Game.CATS[i]
+	var x: float = c["x"]
+	var z: float = 100.0 + c["z"]
+	var where := "%d m 지점" % int(x) if absf(x) < 1500.0 else "%.1f km 지점" % Game.km(x)
+	if c.get("side", 1) < 0:
+		where = "북벽 " + where
+	elif absf(z) < 76.0:
+		where = "도시 안"
+	elif c["y"] > 3.0:
+		where += " 유리 턱 높이 %d m" % int(c["y"])
+	return where
 
 func _items() -> Array:
 	var out: Array = []
@@ -698,15 +753,28 @@ func _items() -> Array:
 			out.append(_row("먹은 것: %s" % (Game.FOODS[Game.food]["name"] if Game.food > 0 else "없음"), "%s · %d초 남음" % [Game.FOODS[Game.food]["note"], int(Game.food_t)] if Game.food > 0 else "하나를 먹으면 3분 간다. 새로 먹으면 바뀐다", false, func(): pass))
 			for i in range(1, Game.FOODS.size()):
 				out.append(_row("%s   %s 리얄" % [Game.FOODS[i]["name"], Game.fmt(fc2)], "3분 동안 " + Game.FOODS[i]["note"], m >= fc2, func(): Game.order("food", i)))
-		"train":
-			var here := Game.gate_at(player.global_position.x)
-			for k in Game.STATIONS:
-				var nm: String = "%d km역" % k if k > 0 else "서문역"
-				if k == here:
-					out.append(_row("%s   지금 여기" % nm, "", false, func(): pass))
-				else:
-					var fa2 := Game.fare(k, here)
-					out.append(_row("%s   %s 리얄" % [nm, Game.fmt(fa2)], "가 본 역" if Game.stations.has(k) else "처음 도착하면 훈장 1개", m >= fa2, func(): Game.order("train", k * 1000 + here)))
+		"cathome":
+			var cn: int = Game.cats.size()
+			out.append(_row("고양이 도감 %d/%d" % [cn, Game.CATS.size()], "손으로 닦은 값 +%.1f%% (한 마리에 %.1f%%). 처음 만난 고양이를 쓰다듬으면 오른다. 벽 턱, 상점 앞, 양쪽 끝에도 있다" % [Game.cat_bonus() * 100.0, Game.CAT_PAY[Game.cat_home] * 100.0], false, func(): pass))
+			if Game.cat_home < Game.CAT_HOME.size():
+				var ch: Array = Game.CAT_HOME[Game.cat_home]
+				out.append(_row("%s   %s 리얄" % [ch[0], Game.fmt(ch[1])], "만난 고양이 %d마리까지 쉼터로 옮겨 온다. 한 마리당 손값 %.1f%% → %.1f%%" % [ch[2], Game.CAT_PAY[Game.cat_home] * 100.0, Game.CAT_PAY[Game.cat_home + 1] * 100.0], m >= ch[1], func(): Game.order("cathome")))
+			else:
+				out.append(_row("쉼터   최대", "모든 고양이의 자리가 있다", false, func(): pass))
+			if cn >= Game.CAT_PAL_NEED:
+				var nx := _next_pal(1)
+				var nowp: String = Game.CATS[Game.pal]["name"] if Game.pal >= 0 and Game.cats.has(Game.pal) else "없음"
+				out.append(_row("함께 다니는 고양이: %s" % nowp, "누르면 %s" % ("%s와 다닌다" % Game.CATS[nx]["name"] if nx >= 0 else "혼자 다닌다"), true, func():
+					Game.pal = _next_pal(1)
+					Game.save_settings()))
+			else:
+				out.append(_row("함께 다니는 고양이", "%d마리를 만나면 한 마리가 따라나선다" % Game.CAT_PAL_NEED, false, func(): pass))
+			var miss: Array = []
+			for i in Game.CATS.size():
+				if not Game.cats.has(i) and miss.size() < 3:
+					miss.append(_cat_clue(i))
+			if not miss.is_empty():
+				out.append(_row("목격담", " / ".join(miss), false, func(): pass))
 		"tools":
 			for i in Game.TOOLS.size():
 				var t: Dictionary = Game.TOOLS[i]
@@ -825,8 +893,10 @@ func _process(dt: float) -> void:
 		mults += "  합동 ×1.2"
 	if Game.storm > 0.0:
 		mults += "  폭풍 ×2 (%d초)" % int(ceil(Game.storm))
+	if Game.cat_t > 0.0:
+		mults += "  골골송 +10%% (%d초)" % int(ceil(Game.cat_t))
 	combo_l.text = mults
-	combo_l.modulate.a = 1.0 if Game.combo > 1.05 or Game.rush > 0.0 or Game.storm > 0.0 or hy > 3.0 or Game.drunk > 0 or Game.food > 0 else 0.45
+	combo_l.modulate.a = 1.0 if Game.combo > 1.05 or Game.rush > 0.0 or Game.storm > 0.0 or hy > 3.0 or Game.drunk > 0 or Game.food > 0 or Game.cat_t > 0.0 else 0.45
 	stat_l.text = "%s · 반경 %.2f m · 단가 %.2f\n%s m²/초 · +%s 리얄/초\n높이 %d m · 이 섹터 %d%% · 끝낸 섹터 %d" % [Game.TOOLS[Game.tool]["name"], Game.brush_r(), Game.pay(), Game.fmt(Game.rate_ema if Game.rate_ema > 0.005 else 0.0), Game.fmt(Game.income_ema if Game.income_ema > 0.005 else 0.0), int(hy), int(sp * 100.0), Game.secs_done]
 	medal_l.visible = Game.hub_open("office") or Game.found.size() > 0
 	medal_l.text = "훈장 %d · 분실물 %d/%d" % [Game.medals, Game.found.size(), Game.FINDS.size()]
@@ -842,7 +912,7 @@ func _process(dt: float) -> void:
 			_goals[i]["bar"].value = clampf(g["have"] / g["need"], 0.0, 1.0)
 	_job_panel()
 	_team_panel()
-	compass.visible = player.mode != 3 and player.mode != 2 and not help.visible
+	compass.visible = Game.opt["compass"] and player.mode != 3 and player.mode != 2 and not help.visible
 	compass.queue_redraw()
 	var ph: Dictionary = Game.PHASES[Game.phase()]
 	clock_l.text = "%02d:%02d %s · %s" % [int(Game.tod), int(fmod(Game.tod, 1.0) * 6.0) * 10, ph["name"], ph["note"]]
@@ -855,7 +925,6 @@ func _process(dt: float) -> void:
 	var pct := done / Game.GOAL * 100.0
 	prog_l.text = ("%.6f %%" % pct) if pct < 0.001 else (("%.4f %%" % pct) if pct < 0.1 else ("%.3f %%" % pct))
 	_map_t += dt
-	map_box.get_child(1).visible = Game.map_on
 	if _map_t > 0.3:
 		_map_t = 0.0
 		var eta := Game.dur((Game.GOAL - done) / Game.rate_ema) if Game.rate_ema > 0.01 else ""
@@ -865,16 +934,23 @@ func _process(dt: float) -> void:
 		tx += "\n남벽 %s · 북벽 %s" % [_pc(f1), _pc(f2)]
 		if Game.auto_rate() * Game.robot_weather() - Game.crew_rate > 1.0 and Game.front_n < Game.COLS:
 			var fa: Array = Game.front_at()
-			tx += " · 로봇 본대 %s %.1f km" % ["남벽" if fa[1] > 0 else "북벽", fa[0] / 1000.0]
+			tx += " · 로봇 본대 %s %.1f km" % ["남벽" if fa[1] > 0 else "북벽", Game.km(fa[0])]
 		prog_sub.text = tx
-		if Game.map_on:
-			_refresh_map()
-			map_box.get_child(1).get_child(0).queue_redraw()
+		if player.mode != 3:
+			var pn := Game.panel_of(p.x, maxf(p.y, 0.0), player.side)
+			var zz := Game.zone_of(p.x, player.side)
+			var pk := 0.0
+			for k in Game.partial_n:
+				if Game._west(k / Game.SROWS) * 5 + (k % Game.SROWS) / 10 == pn:
+					pk += Game.partial_n[k] * Game.CELL_AREA
+			pk = Game.panel_k(pn, pk)
+			here_l.text = "%s %s · 이 판(100 m) %s" % ["남벽" if player.side > 0 else "북벽", Game.ZONES[zz][0], _pc(pk * 100.0)]
+			here_b.value = pk
 	job_box.position.y = tr.size.y + 26.0
-	prompt_l.text = player.prompt
-	prompt_box.visible = player.prompt != "" and not shop.visible and not menu.visible
-	cross.visible = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	mode_l.text = "H 도움말 · P 함께하기 · M 마우스 방식(%s) · G 그래픽(%s) · N 소리(%s)" % ["커서" if Game.cursor_mode else "고정", "높음" if Game.quality > 0 else "가볍게", "켬" if Game.sound_on else "끔"]
+	prompt_l.text = Keys.hint(player.prompt)
+	prompt_box.visible = player.prompt != "" and not player.shop_open
+	cross.visible = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or (Keys.pad and not player.shop_open and not help.visible)
+	mode_l.text = Keys.hint("H: 도움말 · Tab: 지도 · Esc: 메뉴")
 	_t += dt
 	if _t > 0.25:
 		_t = 0.0
@@ -910,7 +986,7 @@ func _job_panel() -> void:
 		var o: Dictionary = ev.offer
 		job_l.text = "새 의뢰: " + o["title"]
 		job_bar.value = ev.offer_t / 45.0
-		job_sub.text = "V: 수락 · 제한 %d초 · 보상 %s 리얄, 훈장 1개" % [int(o["time"]), Game.fmt(ceil(Game.contract_reward() * o["k"]))]
+		job_sub.text = Keys.hint("V: 수락 · 제한 %d초 · 보상 %s 리얄, 훈장 1개" % [int(o["time"]), Game.fmt(ceil(Game.contract_reward() * o["k"]))])
 		job_sub.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 
 func _team_panel() -> void:

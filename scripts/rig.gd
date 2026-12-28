@@ -37,6 +37,7 @@ class S:
 	var tool := 0
 	var bob := 0.0
 	var side := 1             # 1 남쪽 벽, -1 북쪽 벽
+	var pal := -1             # 데리고 다니는 고양이
 	var gside := 1            # 그 사람 곤돌라가 있는 쪽
 	var hat := 0
 	var kegs := 0             # 카트에 실은 케그
@@ -82,6 +83,7 @@ var _w := 0.0
 var _head: MeshInstance3D
 var _head_rest := Basis.IDENTITY
 var _hat_i := 0
+var _head_layer := 4
 
 func _ready() -> void:
 	body = world.lk.model("worker/worker.glb", self, Vector3.ZERO, BODY)
@@ -125,6 +127,17 @@ func _ready() -> void:
 	lamp.light_specular = 0.12
 	add_child(lamp)
 
+func show_head(on: bool) -> void:   # 내 머리: 장면을 밖에서 비출 때만 보인다
+	_head_layer = 1 if on else 4
+	if not local or body == null:
+		return
+	for m in body.find_children("*", "MeshInstance3D", true, false):
+		if m.name.begins_with("Head"):
+			m.layers = _head_layer
+	for c in _head.get_children():
+		if c.name.begins_with("Hat"):
+			world.lk.set_layer(c, _head_layer)
+
 func _exit_tree() -> void:
 	if is_instance_valid(puffs):
 		puffs.queue_free()
@@ -160,7 +173,7 @@ func _wear(i: int) -> void:   # 모자는 머리 메시에 얹는다. 뼈대 좌
 	h.transform = Transform3D(Basis(up.cross(fr), up, fr) * Basis.from_scale(Vector3.ONE * k), c + up * (top - HAT_SINK[i] * k))
 	_head.add_child(h)
 	if local:
-		world.lk.set_layer(h, 4)
+		world.lk.set_layer(h, _head_layer)
 
 func _play(a: String, spd := 1.0) -> void:
 	if anim and anim.has_animation(a):
@@ -299,7 +312,7 @@ func _pour(from: Vector3, tank: Vector3) -> void:   # 모래 줄기
 
 func _hold(dt: float, cx: Transform3D, r: float, gr: Dictionary, gl: Dictionary) -> void:
 	var sway := Vector3(cos(s.bob * 0.5) * 0.012, sin(s.bob) * 0.010, 0.0)
-	var far: bool = s.mode == 0 and (s.pos.z * s.side > FZ + 5.5 or s.pos.z * s.side < FZ or s.pos.x < -4.0)
+	var far: bool = s.mode == 0 and (s.pos.z * s.side > FZ + 5.5 or s.pos.z * s.side < FZ or Game.end_dist(s.pos.x) < -4.0)
 	_low = lerpf(_low, 1.0 if far else 0.0, min(1.0, dt * 6.0))
 	var rest: Vector3 = cx * (Vector3(0.26, 0.10, -1.35).lerp(Vector3(0.78, -0.62, -1.12), _low) + sway)
 	var touch: bool = s.touch and s.mode != 2

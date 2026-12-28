@@ -54,7 +54,7 @@ void fragment() {
 		m = 1.0 - step(0.0, dd);
 		foam = exp(-abs(dd) * 2.2) * step(dd, 0.35);
 		if (use_smap) {
-			int c = int(floor(p.x / 10.0));
+			int c = int(floor(p.x / 10.0)) + 8500;   // 서쪽 끝(x = -85000)부터 센다
 			if (face_s < 0.0) { c = 33999 - c; }
 			int r = int(floor(p.y / 10.0));
 			if (c >= 0 && c < 34000 && r >= 0 && r < 50) {

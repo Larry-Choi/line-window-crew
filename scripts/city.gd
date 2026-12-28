@@ -5,6 +5,7 @@ extends Node3D
 
 const FZ := 100.0
 const IN := 76.0
+const ST_Z := 23.0           # 바깥 역 입구: 유리에서 이만큼 떨어져 있다
 const SPAN := 800.0
 const L_NOREFL := 2
 const TOWER := preload("res://shaders/tower.gdshader")
@@ -42,6 +43,7 @@ var _tx := -1500.0
 var _whoosh := false
 var _beacon: Node3D
 var _mats: Array = []
+var entries: Array = []       # 바깥 역 입구 넷 {node, k(역 번호), side, name, label}
 
 func _ready() -> void:
 	lk = world.lk
@@ -52,9 +54,11 @@ func _ready() -> void:
 	_build_multis()
 	_build_people()
 	_build_train()
-	_build_west_gate()
+	_build_west_gate(false)
+	_build_west_gate(true)
 	_build_arcade()
 	_build_stands()
+	_build_entries()
 	_build_colliders()
 	for i in 8:
 		var o := OmniLight3D.new()
@@ -178,18 +182,20 @@ func _clear_of(x: float, side: float) -> bool:   # 통로 네거리와 상점 �
 
 func refill(cx: float, half: float) -> void:
 	_cx = cx
-	var x0 := maxf(0.0, cx - half)
-	var x1 := minf(Game.LINE_LEN, cx + half)
+	var x0 := maxf(Game.X0, cx - half)
+	var x1 := minf(Game.X1, cx + half)
 	var b := {}
 	for k in multi:
 		if not k.begins_with("g_"):
 			b[k] = []
 	var c0 := Color(0, 0, 0, 0)
 	# 앞줄 건물, 1층 상가, 세로 간판
-	for i in range(int(x0 / SLOT), int(x1 / SLOT)):
+	for i in range(int(floor(x0 / SLOT)), int(floor(x1 / SLOT))):
 		for s in 2:
 			var sd := 1.0 if s == 0 else -1.0
 			var x := i * SLOT + 12.0 + (4.0 if s == 1 else 0.0)
+			if Game.end_dist(x) < 8.0:
+				continue
 			var id := i * 2 + s
 			if not _clear_of(x, sd):
 				continue
@@ -204,10 +210,12 @@ func refill(cx: float, half: float) -> void:
 					var h := n * 1.25
 					b["neon"].append([_at(Vector3(0.22, h, 1.25), Vector3(x - 7.6 + j * 6.4 + rd(id, 30 + j) * 2.0, 5.2 + h * 0.5 + rd(id, 40 + j) * 5.0, sd * 24.75)), Color(rd(id, 50 + j), rd(id, 60 + j), 1.0 / 16.0, n / 16.0)])
 	# 뒷줄 고층: 벽까지 빈틈없이, 높이는 들쭉날쭉
-	for i in range(int(x0 / 15.0), int(x1 / 15.0)):
+	for i in range(int(floor(x0 / 15.0)), int(floor(x1 / 15.0))):
 		for s in 2:
 			var sd := 1.0 if s == 0 else -1.0
 			var x := i * 15.0 + 9.0 + (5.0 if s == 1 else 0.0)
+			if Game.end_dist(x) < 8.0:
+				continue
 			var id := i * 2 + s + 500000
 			if absf(x - Game.gate_x(Game.gate_at(x))) < 17.0:
 				continue
@@ -227,7 +235,7 @@ func refill(cx: float, half: float) -> void:
 			if rd(id, 18) < 0.30 and h < 120.0:
 				b["tank"].append([Transform3D(Basis.from_scale(Vector3.ONE * 11.0), Vector3(x, h, sd * 62.0)), c0])
 	# 두 벽을 잇는 구름다리
-	for i in range(int(x0 / 31.0), int(x1 / 31.0)):
+	for i in range(int(floor(x0 / 31.0)), int(floor(x1 / 31.0))):
 		var id := i + 900000
 		var bx := i * 31.0 + 14.0 + rd(id, 1) * 14.0
 		var by := 62.0 + rd(id, 2) * 400.0
@@ -236,7 +244,7 @@ func refill(cx: float, half: float) -> void:
 		b["sky"].append([_at(Vector3(wd, th, 151.0), Vector3(bx, by, 0.0)), c0])
 		b["deck"].append([_at(Vector3(wd + 2.0, 0.8, 151.0), Vector3(bx, by + th * 0.5 + 0.4, 0.0)), c0])
 	# 고가 철길: 50 m 마디와 기둥
-	for i in range(int(x0 / 50.0), int(x1 / 50.0) + 1):
+	for i in range(int(floor(x0 / 50.0)), int(floor(x1 / 50.0)) + 1):
 		var x := i * 50.0 + 25.0
 		b["white"].append([_at(Vector3(50.0, 1.1, 5.4), Vector3(x, 12.4, 0.0)), c0])
 		for z in [-2.55, 2.55]:
@@ -245,10 +253,10 @@ func refill(cx: float, half: float) -> void:
 		b["pylon"].append([_at(Vector3(1.7, 12.0, 1.7), Vector3(i * 50.0 + 10.0, 6.0, 0.0)), c0])
 		b["white"].append([_at(Vector3(1.4, 0.9, 5.0), Vector3(i * 50.0 + 10.0, 11.6, 0.0)), c0])
 	# 수로 난간과 다리(100 m마다)
-	for i in range(int(x0 / 100.0) - 1, int(x1 / 100.0) + 1):
+	for i in range(int(floor(x0 / 100.0)) - 1, int(floor(x1 / 100.0)) + 1):
 		var m := i * 100.0 + 85.0
-		var a := maxf(m - 45.0, 1.0)
-		var e := m + 45.0
+		var a := maxf(m - 45.0, Game.X0 + 1.0)
+		var e := minf(m + 45.0, Game.X1 - 1.0)
 		if e <= a:
 			continue
 		for z in [-5.25, 5.25]:
@@ -256,7 +264,7 @@ func refill(cx: float, half: float) -> void:
 			b["steel"].append([_at(Vector3(e - a, 0.07, 0.11), Vector3((a + e) * 0.5, 1.02, z)), c0])
 			b["strip"].append([_at(Vector3(e - a, 0.05, 0.05), Vector3((a + e) * 0.5, 0.06, z * 0.985)), c0])
 	# 가로수, 벤치, 가로등, 화분
-	for i in range(int(x0 / 14.0), int(x1 / 14.0)):
+	for i in range(int(floor(x0 / 14.0)), int(floor(x1 / 14.0))):
 		for s in 2:
 			var sd := 1.0 if s == 0 else -1.0
 			var x := i * 14.0 + 7.0 + 0.0
@@ -391,8 +399,10 @@ func _build_train() -> void:
 	train.position = Vector3(-3000.0, 13.0, 0.0)
 
 # ── 서문: 도시가 시작되는 곳 ──
-func _build_west_gate() -> void:
+func _build_west_gate(east: bool) -> void:
 	var g := Node3D.new()
+	g.position.x = Game.X1 if east else Game.X0
+	g.rotation.y = PI if east else 0.0
 	add_child(g)
 	var st: StandardMaterial3D = lk.pbr(Color(0.80, 0.76, 0.68), 0.7)
 	var au: StandardMaterial3D = lk.pbr(Color(1.0, 0.70, 0.22), 0.3, 0.8)
@@ -402,9 +412,9 @@ func _build_west_gate() -> void:
 		lk.box(g, Vector3(0.10, 13.0, 0.35), Vector3(-1.45, 7.0, z), lk.pbr(Color(1.0, 0.74, 0.42), 0.4, 0.0, 3.0), 0.02)
 	lk.box(g, Vector3(1.6, 3.4, 53.0), Vector3(-0.4, 17.2, 0), st, 0.12)
 	lk.box(g, Vector3(2.0, 0.35, 54.0), Vector3(-0.4, 19.1, 0), au, 0.05)
-	world.sign_text(g, "더 라인 서문", Vector3(-1.24, 17.5, 0), -90.0, 0.018)
+	world.sign_text(g, "더 라인 동문" if east else "더 라인 서문", Vector3(-1.24, 17.5, 0), -90.0, 0.018)
 	world.sign_text(g, "직진 170 km", Vector3(-1.24, 16.15, 0), -90.0, 0.0056, Color(1.0, 0.78, 0.4))
-	world.sign_text(g, "작업로 · 바다", Vector3(0.44, 17.3, 0), 90.0, 0.012)
+	world.sign_text(g, "작업로 · 사막" if east else "작업로 · 바다", Vector3(0.44, 17.3, 0), 90.0, 0.012)
 	for z in [-9.0, 9.0]:   # 산책로 입구의 낮은 기둥
 		for k in 3:
 			lk.cyl(g, 0.16, 0.9, Vector3(-0.4, 0.45, z - signf(z) * (0.6 + k * 1.3)), lk.pbr(lk.STEEL, 0.3, 0.85))
@@ -671,6 +681,94 @@ func _build_stands() -> void:
 		world.collider(n, Vector3(6.2, 1.3, 1.0), Vector3(0, 0.65, -1.6))
 		stands.append({"node": n, "gate": -1, "i": 0, "price": p, "label": lb})
 
+# ── 바깥 역 입구: 유리 정자 안에 개찰구와 지하 승강장으로 내려가는 에스컬레이터 ──
+func _build_entries() -> void:
+	var wh: StandardMaterial3D = lk.pbr(Color(0.88, 0.89, 0.88), 0.4)
+	var blue: StandardMaterial3D = lk.pbr(Color(0.03, 0.22, 0.46), 0.45)
+	var dark: StandardMaterial3D = lk.pbr(Color(0.03, 0.035, 0.04), 0.7)
+	var lit: StandardMaterial3D = lk.pbr(Color(1.0, 0.90, 0.72), 0.6, 0.0, 0.45)
+	var cy: StandardMaterial3D = lk.pbr(Color(0.30, 0.80, 1.0), 0.4, 0.0, 3.0)
+	var al: StandardMaterial3D = lk.pbr(lk.STEEL, 0.32, 0.85)
+	var gl := StandardMaterial3D.new()
+	gl.albedo_color = Color(0.55, 0.80, 0.88, 0.22)
+	gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gl.roughness = 0.05
+	for j in 4:
+		var n := Node3D.new()   # 앞(벽 쪽)이 -z
+		add_child(n)
+		lk.box(n, Vector3(9.0, 0.14, 7.4), Vector3(0, 0.07, 0.2), lk.pbr(Color(0.58, 0.56, 0.52), 0.8), 0.03)
+		for x in [-4.0, 4.0]:
+			for z in [-2.9, 3.3]:
+				lk.box(n, Vector3(0.26, 3.9, 0.26), Vector3(x, 1.95, z), wh, 0.05)
+			lk.box(n, Vector3(0.05, 3.0, 5.9), Vector3(x, 1.7, 0.2), gl, 0.0)
+		for i in 9:   # 휘어진 지붕
+			var a := lerpf(-0.62, 0.62, i / 8.0)
+			var p: MeshInstance3D = lk.box(n, Vector3(1.24, 0.16, 7.9), Vector3(sin(a) * 7.6, 3.95 + (cos(a) - cos(0.62)) * 7.6 * 0.55, 0.2), wh, 0.03)
+			p.rotation.z = -a * 0.62
+		lk.box(n, Vector3(9.3, 0.12, 0.14), Vector3(0, 3.92, -3.75), cy, 0.03)
+		lk.box(n, Vector3(8.0, 3.3, 0.2), Vector3(0, 1.75, 3.4), blue, 0.04)
+		lk.box(n, Vector3(5.6, 1.5, 0.08), Vector3(0, 2.15, 3.26), lit, 0.03)
+		for i in 9:   # 노선도
+			lk.cyl(n, 0.09, 0.04, Vector3(-2.4 + i * 0.6, 2.15, 3.20), blue if i != 4 else lk.pbr(lk.HIVIS, 0.4, 0.0, 1.0), Vector3.BACK, -1.0, 14)
+		lk.box(n, Vector3(5.0, 0.05, 0.05), Vector3(0, 2.15, 3.21), blue, 0.0)
+		# 내려가는 구멍과 에스컬레이터
+		lk.box(n, Vector3(3.4, 0.05, 3.5), Vector3(0, 0.15, 1.0), dark, 0.0)
+		for i in 7:
+			lk.box(n, Vector3(1.4, 0.04, 0.42), Vector3(-0.8, 0.185, -0.5 + i * 0.5), al, 0.0)
+			lk.box(n, Vector3(1.4, 0.04, 0.42), Vector3(0.8, 0.185, -0.5 + i * 0.5), al, 0.0)
+		for x in [-1.62, 0.0, 1.62]:
+			lk.box(n, Vector3(0.10, 0.9, 3.6), Vector3(x, 0.60, 1.0), gl, 0.0)
+			lk.box(n, Vector3(0.16, 0.07, 3.7), Vector3(x, 1.06, 1.0), dark, 0.03)
+		for i in 4:   # 개찰구
+			var gx := -2.7 + i * 1.8
+			lk.box(n, Vector3(0.24, 1.0, 1.1), Vector3(gx, 0.62, -1.9), wh, 0.08)
+			lk.box(n, Vector3(0.20, 0.04, 0.34), Vector3(gx, 1.14, -2.1), cy, 0.02)
+			if i < 3:
+				lk.box(n, Vector3(0.62, 0.55, 0.05), Vector3(gx + 0.45, 0.82, -1.9), lk.pbr(lk.HIVIS, 0.4), 0.02)
+				lk.box(n, Vector3(0.62, 0.55, 0.05), Vector3(gx + 1.35, 0.82, -1.9), lk.pbr(lk.HIVIS, 0.4), 0.02)
+		lk.box(n, Vector3(8.4, 1.15, 0.22), Vector3(0, 4.95, -3.6), blue, 0.05)
+		for x in [-3.2, 3.2]:
+			lk.rod(n, Vector3(x, 3.9, -3.5), Vector3(x, 4.5, -3.6), 0.06, al)
+		lk.bake(n)
+		var nm: Label3D = world.sign_text(n, "", Vector3(0, 5.12, -3.73), 180.0, 0.0050)
+		world.sign_text(n, "더 라인 고속철 · 열차 타는 곳", Vector3(0, 4.62, -3.73), 180.0, 0.0024, Color(0.7, 0.9, 1.0))
+		var o := OmniLight3D.new()
+		o.position = Vector3(0, 3.2, 0.4)
+		o.light_color = Color(0.80, 0.93, 1.0)
+		o.light_energy = 1.3
+		o.omni_range = 7.5
+		n.add_child(o)
+		var lb := _label(n, "", Vector3(0, 6.8, 0))
+		lb.modulate = Color(0.62, 0.88, 1.0)
+		world.collider(n, Vector3(8.2, 3.6, 0.5), Vector3(0, 1.8, 3.4))
+		for x in [-4.0, 4.0]:
+			world.collider(n, Vector3(0.3, 3.6, 6.0), Vector3(x, 1.8, 0.2))
+		world.collider(n, Vector3(3.5, 1.1, 3.6), Vector3(0, 0.6, 1.1))
+		entries.append({"node": n, "k": -1, "side": 1 if j < 2 else -1, "name": nm, "label": lb})
+
+func _place_entries(f: Vector3) -> void:   # 벽마다 가까운 역 둘
+	var c: Array = [Game.BASE_ST]
+	for g in range(maxi(0, _gate - 1), mini(Game.GATE_N - 1, _gate + 1) + 1):
+		c.append(g)
+	c.sort_custom(func(a, b): return absf(Game.st_x(a) - f.x) < absf(Game.st_x(b) - f.x))
+	for j in 4:
+		var e: Dictionary = entries[j]
+		var k: int = c[j % 2]
+		if e["k"] == k:
+			continue
+		e["k"] = k
+		e["node"].position = Vector3(Game.st_x(k), 0.0, e["side"] * (FZ + ST_Z))
+		e["node"].rotation.y = 0.0 if e["side"] > 0 else PI
+		e["name"].text = Game.st_name(k)
+
+func station_at(p: Vector3) -> int:   # 서 있는 자리의 역 번호. 아니면 -1
+	for e in entries:
+		var q: Vector3 = e["node"].position
+		if e["k"] >= 0 and absf(p.x - q.x) < 4.6 and absf(p.z - q.z) < 6.6:
+			return e["k"]
+	var s := near_shop(p)
+	return Game.gate_at(p.x) if not s.is_empty() and s["id"] == "train" else -1
+
 func near_stand(at: Vector2, r := 16.0) -> Dictionary:
 	for s in stands:
 		if s["gate"] >= 0 and Vector2(s["node"].position.x - at.x, s["node"].position.z - at.y).length() < r:
@@ -719,8 +817,8 @@ func place_colliders(x: float) -> void:
 		var a := Game.gate_x(g - 1 + i) - 1000.0 + 8.0
 		var e := a + 984.0
 		if i == 2 and g == Game.GATE_N - 1:
-			e = Game.LINE_LEN
-		a = maxf(a, 1.0)
+			e = Game.X1
+		a = maxf(a, Game.X0 + 1.0)
 		for s in 2:
 			var cs: CollisionShape3D = _body.get_child(i * 2 + s)
 			cs.disabled = e <= a
@@ -729,8 +827,8 @@ func place_colliders(x: float) -> void:
 	var j0 := int(floor((x - 85.0) / 100.0)) - 2
 	for i in 7:
 		var m := (j0 + i) * 100.0 + 85.0
-		var a := maxf(m - 45.0, 1.0)
-		var e := m + 45.0
+		var a := maxf(m - 45.0, Game.X0 + 1.0)
+		var e := minf(m + 45.0, Game.X1 - 1.0)
 		for s in 2:
 			var cs: CollisionShape3D = _rails.get_child(i * 2 + s)
 			cs.disabled = e <= a
@@ -739,18 +837,19 @@ func place_colliders(x: float) -> void:
 
 # ── 매 프레임 ──
 func update(f: Vector3, dt: float) -> void:
-	var inside: bool = world.player.mode == 3
+	var show_: bool = world.cine.on()
+	var inside: bool = world.player.mode == 3 and not show_
 	var az := absf(f.z)
-	var in_city: bool = az < FZ and f.x > -2.0 and not inside
+	var in_city: bool = az < FZ and Game.end_dist(f.x) > -2.0 and not inside
 	var g := Game.gate_at(f.x)
 	var gd := absf(f.x - Game.gate_x(g))
 	# 도시는 보일 때만: 안에 있을 때, 서쪽 끝에서 들여다볼 때, 통로 앞, 지붕 높이
-	var half := SPAN if in_city or f.x < 40.0 or f.y > 440.0 else (260.0 if gd < 60.0 and f.y < 60.0 else 0.0)
+	var half := SPAN if in_city or Game.end_dist(f.x) < 40.0 or f.y > 440.0 else (260.0 if gd < 60.0 and f.y < 60.0 else 0.0)
 	far_root.visible = half > 0.0 and not inside
-	if far_root.visible and (absf(f.x - _cx) > 90.0 or (half > 700.0) != multi["tower"].get_meta("wide", false)):
+	if far_root.visible and (absf(f.x - _cx) > (420.0 if show_ and in_city else 90.0) or (half > 700.0) != multi["tower"].get_meta("wide", false)):
 		multi["tower"].set_meta("wide", half > 700.0)
 		refill(snappedf(f.x, 60.0), half)
-	if absf(f.x - _px) > 60.0:
+	if absf(f.x - _px) > 60.0 and not show_:
 		place_colliders(f.x)
 	if g != _gate:
 		_gate = g
@@ -759,9 +858,10 @@ func update(f: Vector3, dt: float) -> void:
 		for r in _gate_signs:
 			r.position.x = Game.gate_x(g)
 		for i in 4:
-			_km[i].text = "%d km 통로" % g if g > 0 else "첫 통로"
-		_km[4].text = "%d km역" % g if g > 0 else "서문역"
+			_km[i].text = "%d km 통로" % g
+		_km[4].text = "기지역" if g == Game.BASE_GATE else "%d km역" % g
 		_place_stands(f)
+		_place_entries(f)
 	arcade.visible = far_root.visible and absf(f.x - arcade.position.x + 100.0) < 620.0
 	# 주민
 	if far_root.visible:
@@ -774,7 +874,7 @@ func update(f: Vector3, dt: float) -> void:
 		for i in _lamps.size():
 			var lx := snappedf(f.x, 28.0) + (i / 2 - 1.5) * 28.0 + (7.0 if i % 2 == 0 else 21.0)
 			_lamps[i].position = Vector3(lx, 5.6, 19.6 if i % 2 == 0 else -19.6)
-			_lamps[i].visible = nt > 0.03 and lx > 0.0
+			_lamps[i].visible = nt > 0.03 and Game.end_dist(lx) > 0.0
 			_lamps[i].light_energy = 2.6 * nt
 		if _spit:
 			_spit.rotate_y(dt * 0.9)
@@ -786,7 +886,7 @@ func update(f: Vector3, dt: float) -> void:
 		train.set_meta("dir", -train.get_meta("dir", 1.0))
 	var dir: float = train.get_meta("dir", 1.0)
 	train.position.x = f.x + _tx * dir
-	train.visible = train.position.x > 90.0
+	train.visible = Game.end_dist(train.position.x) > 90.0 and not (show_ and in_city)   # 내가 탄 열차와 겹치지 않게
 	if not _whoosh and _tx > -190.0:
 		_whoosh = true
 		if in_city and train.visible:
@@ -796,10 +896,15 @@ func update(f: Vector3, dt: float) -> void:
 	for s in shops:
 		var lb: Label3D = s["label"]
 		var d: float = Vector2(f.x - lb.global_position.x, f.z - lb.global_position.z).length()
-		lb.visible = in_city and arcade.visible and d > 42.0 and d < 260.0 and cam != null
+		lb.visible = in_city and not show_ and arcade.visible and d > 42.0 and d < 260.0 and cam != null
 		lb.text = "%s %d m" % [s["data"]["name"], int(d)]
+	for e in entries:
+		var de: float = Vector2(f.x - e["node"].position.x, f.z - e["node"].position.z).length()
+		e["label"].visible = not inside and not in_city and not show_ and e["side"] * f.z > 0.0 and de > 13.0 and de < 240.0
+		e["label"].text = "철도역 %d m" % int(de)
 	if Engine.get_process_frames() % 20 == 0:
 		_place_stands(f)
+		_place_entries(f)
 		for s in stands:
 			if s["gate"] < 0:
 				continue
@@ -821,7 +926,7 @@ func _place_stands(f: Vector3) -> void:   # 가까운 휴게소 셋
 		for i in Game.STANDS.size():
 			var d: Dictionary = Game.STANDS[i]
 			var x: float = Game.gate_x(g) + d["dx"]
-			if x < Game.LINE_LEN - 20.0:
+			if x < Game.X1 - 20.0:
 				c.append([absf(x - f.x), g, i, x, d["side"]])
 	c.sort_custom(func(a, b): return a[0] < b[0])
 	for k in mini(3, c.size()):

@@ -79,3 +79,47 @@ save('city',x/np.abs(x).max()+.30*filt(noise(D),120,900)/3,.6)
 # 제트팩 분사(반복)와 비행선 프로펠러(반복)
 D=1.5; save('jet',filt(noise(D),60,700)*lfo(D,24,.25)+.55*filt(noise(D),700,5200)*lfo(D,36,.3)+.25*sum(np.sin(2*np.pi*round(f*D)*t(D)/D) for f in(58,87,116)))
 save('prop',sum(a*np.sin(2*np.pi*round(f*D)*t(D)/D) for f,a in((52,1),(104,.7),(156,.45),(208,.3),(312,.15)))*lfo(D,20,.45)*.6+.25*filt(noise(D),200,1400)*lfo(D,20,.6))
+# 고양이: 울음은 음높이와 입 모양(포먼트 둘)이 함께 움직인다. 골골송은 들숨·날숨마다 25 Hz로 떨린다
+def meow(n,d,p,F1,F2,rough=.02):
+    T=t(d); u=T/d; f0=np.interp(u,[0,.22,.6,1],p)*(1+.012*np.sin(2*np.pi*6.5*T)); ph=2*np.pi*np.cumsum(f0)/SR
+    a=np.interp(u,[0,.25,.55,1],F1); b=np.interp(u,[0,.25,.55,1],F2); x=np.zeros(len(T))
+    for h in range(1,15):
+        fh=h*f0; g=np.exp(-((fh-a)/230)**2)+.55*np.exp(-((fh-b)/360)**2)+.10*np.exp(-((fh-3600)/700)**2)
+        x+=g/h**.35*np.sin(h*ph+h*h*.7)*(fh<SR*.45)
+    x+=rough*filt(rng.standard_normal(len(T)),900,6000)*3
+    save(n,x*np.interp(u,[0,.07,.55,.86,1],[0,1,.85,.35,0]),.7)
+meow('meow1',.72,[520,760,700,430],[500,950,980,520],[2300,2000,1700,1000])
+meow('meow2',.42,[610,820,800,690],[480,800,860,700],[2500,2300,2000,1700])
+meow('meow3',.98,[470,640,690,360],[420,820,1050,450],[2200,2100,1600,900],.035)
+d=3.6; T=t(d); br=np.interp(np.mod(T,1.2)/1.2,[0,.08,.44,.52,.60,.94,1],[0,1,.9,.05,.75,.65,0]); pl=np.mod(T*np.interp(np.mod(T,1.2),[0,.6,.61,1.2],[24,25,27,26]),1)
+save('purr',(filt(noise(d),60,420)*np.exp(-pl*5.5)+.35*filt(noise(d),500,1800)*np.exp(-pl*9)+.6*np.sin(2*np.pi*52*T)*np.exp(-pl*4))*br*env(len(T),.15,.5),.75)
+# 초대형 장비
+d=9.0; T=t(d); x=filt(noise(d),500,7000)*np.interp(T,[0,1.2,7,9],[0,.8,.7,0])
+for at,k in((.15,1.0),(3.1,.7),(5.6,.5)):
+    q=T-at; m=q>0; x[m]+=k*3.2*filt(noise(d),35,190)[m]*np.exp(-q[m]*1.3)+k*1.2*filt(noise(d),200,1400)[m]*np.exp(-q[m]*5)
+save('storm_in',np.tanh(x*.8))
+d=9.5; T=t(d); g=np.interp(T,[0,.8,8,9.5],[0,1,1,0]); cl=np.exp(-np.mod(T*3.4,1)*14)+.7*np.exp(-np.mod(T*3.4-.16,1)*14)
+h=sum(np.sin(2*np.pi*f*T)+.4*np.sin(4*np.pi*f*T) for f in(233,277,349))*np.interp(T,[0,.05,.9,1.3],[0,1,1,0])
+save('mega_train',np.tanh((filt(noise(d),50,520)*1.3+filt(noise(d),700,3000)*cl*.9+filt(noise(d),2500,9000)*.25)*g+.33*h))
+d=9.5; T=t(d); g=np.interp(T,[0,.9,1.0,8,9.5],[0,.25,1,.9,0]); f=np.interp(T,[0,1,9.5],[1400,120,85]); ph=2*np.pi*np.cumsum(f)/SR
+save('beam',np.tanh((.9*np.sin(ph)+.5*np.sin(2.01*ph)+.3*np.sin(3.98*ph))*g*.7+(filt(noise(d),80,900)*1.1+filt(noise(d),1500,8000)*.5)*g*(T>.95)))
+d=15.0; T=t(d); g=np.interp(T,[0,3,6,12.5,15],[0,.55,1,.95,0]); sw=.75+.25*np.sin(2*np.pi*.21*T)
+save('tide',np.tanh((filt(noise(d),28,170)*2.0+filt(noise(d),170,900)*.8*sw+filt(noise(d),1200,7000)*.45*sw**2)*g))
+# 도입 영상(17초): 낮은 울림이 차오르다 질주, 벽 앞의 정적, 마지막에 밝은 화음
+d=17.6; T=t(d); x=np.zeros(len(T))
+def add(at,y,k=1.0):
+    i=int(at*SR); L=min(len(y),len(x)-i); x[i:i+L]+=k*y[:L]
+for m,k in((26,1.0),(33,.6),(38,.42),(45,.22)):
+    x+=k*np.sin(2*np.pi*N(m)*T+.6*np.sin(2*np.pi*.13*T))*np.interp(T,[0,1.5,3.4,9.2,9.5,12.5,14.0],[0,.45,.6,1.0,.35,.25,0])*.42
+for i in range(24):   # 질주: 빨라지는 북
+    u=i/23; at=3.7+5.6*(1-(1-u)**1.0)*(.35+.65*u**.75) if i else 3.7
+    q=t(.35); add(at,np.sin(2*np.pi*(72*q-60*q**2))*np.exp(-q*11)+.25*filt(noise(.35),300,2500)*np.exp(-q*28),.35+.55*u)
+q=t(5.9); add(3.5,(filt(noise(5.9),200,1500)*.7+filt(noise(5.9),1500,7000)*.35)*np.interp(q,[0,2.2,4.6,5.7,5.9],[0,.5,1,1.1,0])**1.6,.75)
+f=np.interp(q,[0,5.7,5.9],[N(50),N(74),N(74)]); add(3.5,(np.sin(2*np.pi*np.cumsum(f)/SR)+.4*np.sin(4*np.pi*np.cumsum(f)/SR))*np.interp(q,[0,4.8,5.75,5.9],[0,.4,.8,0]),.30)
+q=t(3.4); add(9.42,np.tanh(3*np.sin(2*np.pi*(44*q-3*q**2))*np.exp(-q*1.5))+.7*filt(noise(3.4),40,400)*np.exp(-q*2.2),1.15)
+for m,at in((74,10.7),(69,11.3),(77,11.9)): add(at,tone(N(m),1.8,1.8,((1,1),(2.0,.2),(3.0,.1))),.16)
+q=t(2.1); add(12.0,filt(noise(2.1),300,4000)*np.sin(np.pi*q/2.1)**3,.40)
+for m in(50,57,62,66,69,74): add(14.05,sum(a*np.sin(2*np.pi*N(m)*h*t(3.4)) for h,a in((1,1),(2,.3),(3,.12)))*np.interp(t(3.4),[0,.25,2.2,3.4],[0,1,.7,0]),.13)
+for i,m in enumerate((74,78,81,86)): add(14.1+i*.16,tone(N(m),1.4,3),.20)
+add(16.0,filt(noise(1.0),500,5000)*np.interp(t(1.0),[0,.85,1],[0,1,0])**2,.45)
+save('intro',np.tanh(x*.9),.9)

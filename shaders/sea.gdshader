@@ -8,12 +8,16 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * f * (f * (f
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec2 p = wpos.xz;
-	float s = p.x + (vn(p / 34.0) - 0.5) * 14.0;
+	float s = p.x + 85000.0 + (vn(p / 34.0) - 0.5) * 14.0;
 	float off = -57.0 - s;
 	vec2 a = vec2(texture(noise_tex, p * 0.030 + TIME * vec2(0.010, 0.004)).g, texture(noise_tex, p * 0.030 + 0.5 + TIME * vec2(0.010, 0.004)).g) - 0.5;
 	vec2 b = vec2(texture(noise_tex, p * 0.0071 - TIME * vec2(0.003, 0.002)).r, texture(noise_tex, p * 0.0071 + 0.4 - TIME * vec2(0.003, 0.002)).r) - 0.5;
+	float dist = length(VERTEX);
+	a *= exp(-dist / 700.0);
+	b *= exp(-dist / 3200.0);
 	vec3 n = normalize(vec3(a.x * 0.16 + b.x * 0.10, 1.0, a.y * 0.16 + b.y * 0.10));
 	vec3 c = mix(vec3(0.05, 0.42, 0.42), vec3(0.004, 0.075, 0.16), smoothstep(2.0, 90.0, off));
+	c *= 0.82 + 0.36 * vn(p / 2300.0 + vn(p / 900.0) * 1.5);
 	float wave = off * 0.55 + sin(TIME * 0.7 + p.y * 0.05) * 1.6;
 	float foam = smoothstep(0.55, 0.95, texture(noise_tex, p * 0.11).g + 0.55 * exp(-abs(wave - 1.5) * 1.1) - 0.15) * (1.0 - smoothstep(2.0, 12.0, off));
 	ALBEDO = mix(c, vec3(0.92), foam);

@@ -31,7 +31,7 @@ func _process(dt: float) -> void:
 	_t += dt
 	var ph: int = Game.phase()
 	if ph != _was:
-		if _was >= 0:
+		if _was >= 0 and not world.cine.on():
 			Game.toast.emit("%s · %s" % [Game.PHASES[ph]["name"], Game.PHASES[ph]["note"]], false)
 			Game.sound.emit("phase")
 		_was = ph

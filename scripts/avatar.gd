@@ -82,6 +82,7 @@ func feed(a: PackedFloat32Array) -> void:
 	q.thrust = a[33]
 	q.jet = fl & 256 != 0
 	q.pack = Game.jet_lv > 0
+	q.pal = clampi((fl >> 9) - 1, -1, Game.CATS.size() - 1)
 	if q.wiping:
 		busy = 1.5
 	fresh = true
@@ -94,7 +95,7 @@ func _process(raw_dt: float) -> void:
 	var s = rig.s
 	var k: float = 1.0 if _snap else 1.0 - exp(-dt * 13.0)
 	_snap = false
-	for n in ["mode", "touch", "wiping", "gliding", "unloading", "rolling", "wave", "move", "r", "tool", "side", "gside", "hat", "kegs", "drunk", "jet", "thrust", "pack"]:
+	for n in ["mode", "touch", "wiping", "gliding", "unloading", "rolling", "wave", "move", "r", "tool", "side", "gside", "hat", "kegs", "drunk", "jet", "thrust", "pack", "pal"]:
 		s.set(n, _to.get(n))
 	for n in ["ship", "pos", "wall", "cart", "gond", "ring", "pitch", "look", "steer", "goff", "bob"]:
 		s.set(n, lerp(s.get(n), _to.get(n), k))

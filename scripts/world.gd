@@ -41,6 +41,7 @@ var _smap_t := 0.0
 var _done_fx: Array = []      # 방금 끝나 반짝이는 섹터 [k, 남은 시간]
 var crew: Node                # 로봇 작업조와 포탑
 var city: Node3D              # 두 벽 사이의 도시와 통로, 상점가
+var fog_k := 1.0              # 장면 연출이 안개를 걷는다
 var _mull_at := Vector3(-1, -1, 0)
 var side := 1                 # 카메라가 있는 쪽 벽
 var _tex_dirty := {}
@@ -54,6 +55,10 @@ var brush_ring: MeshInstance3D
 var _ring_r := -1.0
 var haze: GPUParticles3D
 var sky: Node3D               # 비행선·열기구(airship.gd)
+var mega: Node3D              # 초대형 장비(mega.gd)
+var cine: Node3D              # 도입 영상·열차 등 장면(cine.gd)
+var cats: Node3D              # 고양이(cats.gd)
+var title: Node               # 시작 화면(title.gd). 게임 중에는 없다
 var ship_call = null          # 부른 비행선이 갈 곳
 var _ship := {}
 var hub_nodes: Array = []     # {data, label, pos, lights}
@@ -152,11 +157,101 @@ func _ready() -> void:
 	hud.world = self
 	hud.player = player
 	add_child(hud)
-	apply_quality()
+	mega = load("res://scripts/mega.gd").new()
+	mega.world = self
+	add_child(mega)
+	cine = load("res://scripts/cine.gd").new()
+	cine.world = self
+	add_child(cine)
+	cats = load("res://scripts/cats.gd").new()
+	cats.world = self
+	add_child(cats)
+	apply_opts()
+	title = load("res://scripts/title.gd").new()
+	title.world = self
+	add_child(title)
 	if (OS.get_cmdline_user_args().has("--autotest") or OS.get_cmdline_user_args().has("--probe")) and ResourceLoader.exists("res://scripts/dev_autotest.gd"):
 		var t: Node = load("res://scripts/dev_autotest.gd").new()
 		t.world = self
 		add_child(t)
+	else:
+		apply_window()
+		title.open()
+
+# ── 시작 화면과 끝내기 ──
+func start_pos() -> Vector3:   # 이어 할 때 서는 곳: 트럭 앞
+	return Vector3(clampf(Game.truck_x - 5.0, Game.X0 + 3.0, Game.X1 - 3.0), 0.1, Game.truck_side * (FZ + 4.0)) if Game.cleaned > 1.0 else Game.START
+
+func to_title() -> void:
+	hud.close_all()
+	mega.flush()
+	if Net.active or Net.joining:
+		Net.leave()
+	Game.save_game()
+	title.open()
+
+func quit_game() -> void:
+	mega.flush()
+	if Net.active or Net.joining:
+		Net.leave()
+	Game.save_game()
+	Game.save_settings()
+	get_tree().quit()
+
+func after_intro() -> void:   # 도입 영상 뒤의 첫 안내
+	Game.toast.emit("왼쪽 버튼을 누른 채 유리를 문지르세요. 통이 차면 트럭 옆에서 E로 비웁니다", false)
+	Game.toast.emit("H: 도움말 · Tab: 구역 지도 · Esc: 메뉴와 설정", false)
+
+func replay_intro() -> void:
+	var tod: float = Game.tod
+	var at: Vector3 = player.global_position
+	var yaw: float = player.yaw
+	if Net.active or player.mode != 0 or player.jet:
+		Game.toast.emit("혼자 땅에 서 있을 때 볼 수 있습니다", false)
+		return
+	cine.intro(func():
+		Game.tod = tod
+		player.global_position = at
+		player.yaw = yaw
+		player.look_down = 0.0
+		player.pitch = 0.0
+		hud.fade())
+
+# ── 설정 적용 ──
+var _bg := false               # 다른 창을 보고 있다
+
+func apply_opts() -> void:
+	var o: Dictionary = Game.opt
+	var vp := get_viewport()
+	vp.scaling_3d_scale = clampf(o["scale"], 0.4, 1.0)
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if o["scale"] < 0.99 and not compat else Viewport.SCALING_3D_MODE_BILINEAR
+	Engine.max_fps = int(o["fps"])
+	get_tree().root.content_scale_factor = clampf(o["ui"], 0.7, 1.6)
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, o["master"])))
+	AudioServer.set_bus_mute(0, _bg and o["mute_bg"])
+	if player.cam:
+		player.capture(not player.shop_open and not player.frozen)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if o["vsync"] else DisplayServer.VSYNC_DISABLED)
+		apply_window()
+	apply_quality()
+
+var _win := 0
+func apply_window() -> void:
+	var w: int = int(Game.opt["window"])
+	if w == _win or DisplayServer.get_name() == "headless":
+		return
+	_win = w
+	DisplayServer.window_set_mode([DisplayServer.WINDOW_MODE_WINDOWED, DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN][clampi(w, 0, 2)])
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_bg = what == NOTIFICATION_APPLICATION_FOCUS_OUT
+		AudioServer.set_bus_mute(0, _bg and Game.opt["mute_bg"])
+
+# 화면이 따라다닐 자리: 평소에는 사람, 장면을 보여 줄 때는 그 장면의 초점
+func focus() -> Vector3:
+	return cine.focus if cine and cine.on() else player.feet()
 
 # ── 만들기 도우미 ──
 func collider(parent: Node3D, size: Vector3, pos: Vector3) -> void:
@@ -209,7 +304,7 @@ func marker(parent: Node3D, text: String, pos: Vector3) -> Label3D:
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	l.position = pos
-	l.layers = L_NOREFL
+	l.layers = 8
 	parent.add_child(l)
 	return l
 
@@ -351,10 +446,10 @@ func _build_ground() -> void:
 	fm.set_shader_parameter("displaced", false)
 	var far := MeshInstance3D.new()
 	var fp := PlaneMesh.new()
-	fp.size = Vector2(260000.0, 60000.0)
+	fp.size = Vector2(300000.0, 60000.0)
 	far.mesh = fp
 	far.material_override = fm
-	far.position = Vector3(130000.0 - 40.0, -0.9, 0.0)
+	far.position = Vector3(Game.X0 + 150000.0 - 40.0, -0.9, 0.0)
 	add_child(far)
 	var sb := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -363,10 +458,10 @@ func _build_ground() -> void:
 	add_child(sb)
 	var sea := MeshInstance3D.new()
 	var sp := PlaneMesh.new()
-	sp.size = Vector2(60000.0, 80000.0)
+	sp.size = Vector2(160000.0, 220000.0)
 	sea.mesh = sp
 	sea.material_override = shader_mat(SEA)
-	sea.position = Vector3(-30046.0, -0.75, 0.0)
+	sea.position = Vector3(Game.X0 - 80046.0, -0.75, 0.0)
 	add_child(sea)
 	_build_mountains()
 
@@ -386,7 +481,7 @@ func _build_mountains() -> void:
 			for i in nx:
 				var u := float(i) / (nx - 1)
 				var v := float(j) / (nz - 1)
-				var x := lerpf(-3000.0, 23000.0, u)
+				var x := lerpf(-15000.0, 15000.0, u)
 				var z: float = side * lerpf(4300.0, 9000.0, v)
 				var r: float = max(0.0, fn.get_noise_2d(x, z) * 0.6 + 0.42)
 				var h: float = pow(r, 1.7) * 1150.0 * smoothstep(0.0, 0.30, v) * smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.92, 1.0, u))
@@ -428,25 +523,27 @@ func _build_walls() -> void:
 	day.glows.append([inner, "night"])
 	for s in [1.0, -1.0]:
 		var w := MeshInstance3D.new()
-		w.mesh = _holed_plane(FZ * s, s, Game.LINE_LEN, Game.WALL_H)
+		w.mesh = _holed_plane(FZ * s, s, Game.WALL_H)
 		w.material_override = south_mat if s > 0.0 else north_mat
 		w.layers = L_NOREFL
 		add_child(w)
 		var top := Game.WALL_H - Game.SEC
-		collider(self, Vector3(Game.LINE_LEN, top, Game.WALL_T), Vector3(Game.LINE_LEN * 0.5, Game.SEC + top * 0.5, cz * s))
+		collider(self, Vector3(Game.LINE_LEN, top, Game.WALL_T), Vector3(0.0, Game.SEC + top * 0.5, cz * s))
 		for seg in wall_segments():
 			collider(self, Vector3(seg.y - seg.x, Game.SEC, Game.WALL_T), Vector3((seg.x + seg.y) * 0.5, Game.SEC * 0.5, cz * s))
-		big_box(self, Vector3(Game.LINE_LEN, 2.4, Game.WALL_T + 1.6), Vector3(Game.LINE_LEN * 0.5, Game.WALL_H + 1.2, cz * s), cap, L_NOREFL)
-		# 서쪽 끝 마감과 불빛
-		big_box(self, Vector3(1.6, Game.WALL_H + 2.4, Game.WALL_T + 1.0), Vector3(-0.8, Game.WALL_H * 0.5 + 1.2, cz * s), cap, L_NOREFL)
-		for z in [-9.0, 9.0]:
-			big_box(self, Vector3(0.12, Game.WALL_H - 8.0, 0.35), Vector3(-1.66, Game.WALL_H * 0.5, cz * s + z), strip, L_NOREFL)
-		for i in 33:
-			big_box(self, Vector3(0.3, 0.5, Game.WALL_T - 5.0), Vector3(-1.7, 15.0 * i + 10.0, cz * s), lk.pbr(Color(0.30, 0.25, 0.20), 0.5, 0.7), L_NOREFL)
+		big_box(self, Vector3(Game.LINE_LEN, 2.4, Game.WALL_T + 1.6), Vector3(0.0, Game.WALL_H + 1.2, cz * s), cap, L_NOREFL)
+		# 양쪽 끝 마감과 불빛
+		for e in [-1.0, 1.0]:
+			var ex: float = e * Game.X1
+			big_box(self, Vector3(1.6, Game.WALL_H + 2.4, Game.WALL_T + 1.0), Vector3(ex + e * 0.8, Game.WALL_H * 0.5 + 1.2, cz * s), cap, L_NOREFL)
+			for z in [-9.0, 9.0]:
+				big_box(self, Vector3(0.12, Game.WALL_H - 8.0, 0.35), Vector3(ex + e * 1.66, Game.WALL_H * 0.5, cz * s + z), strip, L_NOREFL)
+			for i in 33:
+				big_box(self, Vector3(0.3, 0.5, Game.WALL_T - 5.0), Vector3(ex + e * 1.7, 15.0 * i + 10.0, cz * s), lk.pbr(Color(0.30, 0.25, 0.20), 0.5, 0.7), L_NOREFL)
 		# 안쪽 면: 테라스 도시
 		var iz: float = (FZ - Game.WALL_T) * s
 		var iw := MeshInstance3D.new()
-		iw.mesh = _holed_plane(iz - s * 0.4, -s, Game.LINE_LEN, Game.WALL_H - 1.0)
+		iw.mesh = _holed_plane(iz - s * 0.4, -s, Game.WALL_H - 1.0)
 		iw.material_override = inner
 		iw.layers = L_NOREFL
 		add_child(iw)
@@ -469,21 +566,20 @@ func _build_walls() -> void:
 # 벽 아래쪽(높이 10 m까지)이 막혀 있는 구간들: 통로 사이사이
 func wall_segments() -> Array:
 	var out: Array = []
-	var a := 0.0
+	var a := Game.X0
 	for g in Game.GATE_N:
 		out.append(Vector2(a, Game.gate_x(g) - 5.0))
 		a = Game.gate_x(g) + 5.0
-	out.append(Vector2(a, Game.LINE_LEN))
+	out.append(Vector2(a, Game.X1))
 	return out
 
 # 통로가 뚫린 벽면 한 장. 위쪽은 통짜, 아래 10 m는 구간마다. 셰이더가 월드 좌표로 그려 이음매가 없다
-func _holed_plane(z: float, face: float, x1: float, y1: float) -> ArrayMesh:
+func _holed_plane(z: float, face: float, y1: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quads: Array = [Rect2(0.0, Game.SEC, x1, y1 - Game.SEC)]
+	var quads: Array = [Rect2(Game.X0, Game.SEC, Game.LINE_LEN, y1 - Game.SEC)]
 	for seg in wall_segments():
-		if seg.x < x1:
-			quads.append(Rect2(seg.x, 0.0, minf(seg.y, x1) - seg.x, Game.SEC + 0.02))
+		quads.append(Rect2(seg.x, 0.0, seg.y - seg.x, Game.SEC + 0.02))
 	for q in quads:
 		var c := [Vector3(q.position.x, q.position.y, z), Vector3(q.end.x, q.position.y, z), Vector3(q.end.x, q.end.y, z), Vector3(q.position.x, q.end.y, z)]
 		for t in ([0, 2, 1, 0, 3, 2] if face > 0.0 else [0, 1, 2, 0, 2, 3]):
@@ -631,6 +727,8 @@ func _build_desert_props() -> void:
 		for h in Game.HUBS:
 			if h.get("side", 1) > 0 and abs(x - h["x"]) < 13.0:
 				clear = false
+		if absf(x - Game.CAT_HOME_POS.x) < 7.0 or absf(x - Game.BASE_ST_X) < 8.0 or absf(x - Game.st_x(Game.BASE_GATE)) < 8.0:   # 쉼터와 역 자리
+			clear = false
 		if clear:
 			lk.palm(self, Vector3(x, 0.0, FZ + 20.5 + rng.randf() * 2.0), rng.randf_range(7.0, 11.5), i)
 	for sd in [1.0, -1.0]:
@@ -664,7 +762,7 @@ func _build_desert_props() -> void:
 	# 북쪽: 야자수 드문드문, 바위, 물탱크, 풍력 터빈. 하루 종일 벽 그늘이다
 	for i in 16:
 		var xn := -14.0 + i * 24.0 + rng.randf_range(-3.0, 3.0)
-		if abs(xn - 40.0) > 13.0 and abs(xn - 84.0) > 13.0 and abs(xn - 128.0) > 13.0:
+		if abs(xn - 40.0) > 13.0 and abs(xn - 84.0) > 13.0 and abs(xn - 128.0) > 13.0 and absf(xn - Game.BASE_ST_X) > 8.0 and absf(xn - Game.st_x(Game.BASE_GATE)) > 8.0:
 			lk.palm(self, Vector3(xn, 0.0, -(FZ + 21.0 + rng.randf() * 2.0)), rng.randf_range(6.0, 9.0), 500 + i)
 	for i in 34:
 		var kn := ["rocks_A", "rocks_B", "rock_A", "rock_B"]
@@ -677,7 +775,7 @@ func _build_desert_props() -> void:
 		if fn2:
 			fans.append(fn2)
 	# 서쪽 끝 도로 표지판
-	for q in [[Vector3(-9.0, 0.0, 119.0), -90.0, "북벽  ↖", "230 m"], [Vector3(-9.0, 0.0, -119.0), -90.0, "남벽  ↗", "230 m"]]:
+	for q in [[Vector3(Game.X0 - 9.0, 0.0, 119.0), -90.0, "북벽  ↖", "230 m"], [Vector3(Game.X0 - 9.0, 0.0, -119.0), -90.0, "남벽  ↗", "230 m"], [Vector3(Game.X1 + 9.0, 0.0, 119.0), 90.0, "↗  북벽", "230 m"], [Vector3(Game.X1 + 9.0, 0.0, -119.0), 90.0, "↖  남벽", "230 m"]]:
 		var sg := Node3D.new()
 		sg.position = q[0]
 		sg.rotation_degrees.y = q[1]
@@ -1176,11 +1274,11 @@ func make_puffs() -> GPUParticles3D:
 func _on_upgraded(kind: String) -> void:
 	var p: Vector3 = player.feet()
 	if kind == "gondola":
-		Game.gondola_x = maxf(6.0, p.x - 8.0)
+		Game.gondola_x = maxf(Game.X0 + 6.0, p.x - 8.0)
 		Game.gondola_side = player.side
 		Game.toast.emit("곤돌라가 생겼습니다. 벽 앞에서 R로 부르고 E로 탑니다", true)
 	elif kind == "cart":
-		Game.cart_pos = Vector2(maxf(4.0, p.x - 7.0), player.side * 116.0)
+		Game.cart_pos = Vector2(maxf(Game.X0 + 4.0, p.x - 7.0), player.side * 116.0)
 		Game.cart_yaw = -PI * 0.5
 		_cart_prev = Game.cart_pos
 		Game.toast.emit("카트가 생겼습니다. C로 부르고 E로 탑니다", true)
@@ -1193,6 +1291,9 @@ func rebuild() -> void:
 	for k in overlays.keys():
 		_drop_overlay(k)
 	_done_fx.clear()
+	mega.finish_all()
+	if cine.on() and cine.kind != "title":
+		cine.stop()
 	_rebuild_smap()
 	for k in Game.partial:
 		_ensure_overlay(k, Game.partial[k])
@@ -1206,6 +1307,7 @@ func rebuild() -> void:
 	_cart_prev = Game.cart_pos
 	events.rebuild()
 	crew.rebuild()
+	cats.rebuild()
 	hud.close_all()
 
 # ── 섹터 덧판 ──
@@ -1262,6 +1364,12 @@ func _on_column_passed(c: int) -> void:
 		return
 	for r in Game.SROWS:
 		_drop_overlay(c * Game.SROWS + r)
+	if Game.cdone[c] != 0:   # 본대가 아니라 초대형 장비가 닦은 열은 지도에 칠한다
+		_smap_col(c)
+
+func _smap_col(c: int) -> void:
+	smap_img.fill_rect(Rect2i(c % 1000, (c / 1000) * 50, 1, 50), Color.WHITE)
+	_smap_dirty = true
 
 func sec_pos(k: int) -> Vector3:
 	var c := k / Game.SROWS
@@ -1306,6 +1414,7 @@ func _mark_in(k: int, i0: int, i1: int, j0: int, j1: int, cx: float, cy: float, 
 
 # 중심 (px, py), 반지름(또는 반폭) hx·hy 안의 칸을 닦인 것으로 표시하고 새로 닦인 면적을 돌려준다
 func _mark_area(px: float, py: float, hx: float, hy: float, disc: bool, sd: int, robot: bool) -> float:
+	px -= Game.X0   # 칸은 서쪽 끝부터 센다
 	var C: float = Game.CELL
 	var NC: int = Game.NC
 	var i0 := maxi(0, int(floor((px - hx) / C + 0.5)))
@@ -1393,6 +1502,11 @@ func _rebuild_smap() -> void:
 	smap_img.fill(Color.BLACK)
 	for k in Game.hand:
 		_smap_set(k, true)
+	if Game.cdone_n > 0:
+		for c in Game.COLS:
+			if Game.cdone[c] != 0:
+				_smap_col(c)
+	_smap_dirty = true
 
 func show_ring(pos: Vector3, r: float, on: bool) -> void:
 	brush_ring.visible = on
@@ -1426,7 +1540,7 @@ func near_hub(p: Vector3) -> Dictionary:
 
 # 가까운 창틀을 옮긴다. 통로 앞에서는 세로 틀은 10 m 위에서 시작하고 가로 틀은 양쪽으로 나뉜다
 func _place_mullions(f: Vector3) -> void:
-	var at := Vector3(maxf(100.0, snappedf(f.x, 2.5)), clampf(snappedf(f.y, 2.5), 60.0, Game.WALL_H - 60.0), side)
+	var at := Vector3(clampf(snappedf(f.x, 2.5), Game.X0 + 100.0, Game.X1 - 100.0), clampf(snappedf(f.y, 2.5), 60.0, Game.WALL_H - 60.0), side)
 	if at == _mull_at:
 		return
 	_mull_at = at
@@ -1459,7 +1573,7 @@ func call_truck(x: float, sd: int) -> void:
 	Net.call_truck(x, sd)
 
 func send_truck(x: float, sd: int) -> void:   # 방장이 정한다
-	Game.truck_x = clamp(x, 4.0, Game.LINE_LEN - 4.0)
+	Game.truck_x = clampf(x, Game.X0 + 4.0, Game.X1 - 4.0)
 	if sd != Game.truck_side:
 		Game.truck_side = sd
 		truck.position.x = Game.truck_x + 160.0
@@ -1467,29 +1581,29 @@ func send_truck(x: float, sd: int) -> void:   # 방장이 정한다
 		truck.position.x = Game.truck_x + 160.0 * signf(truck.position.x - Game.truck_x)
 
 func call_gondola(x: float, y: float, sd: int) -> void:
-	gondola_call = Vector2(clampf(x, 2.0, Game.LINE_LEN - 2.0), y)
+	gondola_call = Vector2(clampf(x, Game.X0 + 2.0, Game.X1 - 2.0), y)
 	if sd != Game.gondola_side:
 		Game.gondola_side = sd
 		Game.gondola_x = x + 70.0
 	elif abs(Game.gondola_x - x) > 70.0:
-		Game.gondola_x = maxf(2.0, x + 70.0 * signf(Game.gondola_x - x))
+		Game.gondola_x = maxf(Game.X0 + 2.0, x + 70.0 * signf(Game.gondola_x - x))
 
 func call_cart(at: Vector2) -> void:
 	cart_call = at
 	if absf(at.y) < FZ and absf(Game.cart_pos.y) < 24.0 and at.y * Game.cart_pos.y > 0.0 and Game.cart_pos.distance_to(at) < 80.0:
 		return
 	if absf(at.y) < FZ or absf(Game.cart_pos.y) < FZ:   # 도시로 부르거나 도시에서 부르면 같은 길 위에 옮겨 놓고 온다
-		Game.cart_pos = Vector2(at.x + (55.0 if at.x < 70.0 or Game.cart_pos.x > at.x else -55.0), at.y)
+		Game.cart_pos = Vector2(at.x + (55.0 if at.x - Game.X0 < 70.0 or Game.cart_pos.x > at.x else -55.0), at.y)
 		return
 	if Game.cart_pos.distance_to(at) > 160.0 or signf(at.y) != signf(Game.cart_pos.y):
-		var from_w: bool = Game.cart_pos.x < at.x and at.x > 170.0
+		var from_w: bool = Game.cart_pos.x < at.x and at.x - Game.X0 > 170.0
 		Game.cart_pos = Vector2(at.x + (-150.0 if from_w else 150.0), signf(at.y) * (FZ + 13.0))
 
 func call_ship(to: Vector3) -> void:   # 멀리 있으면 가까운 하늘에서 나타나 내려온다
 	ship_call = to
 	var flat := Vector2(Game.ship_pos.x - to.x, Game.ship_pos.z - to.z)
 	if flat.length() > 230.0 or Game.ship_pos.z * to.z < 0.0:
-		var sx := 1.0 if to.x < 240.0 or Game.ship_pos.x > to.x else -1.0
+		var sx := 1.0 if to.x - Game.X0 < 240.0 or Game.ship_pos.x > to.x else -1.0
 		Game.ship_pos = Vector3(to.x + 190.0 * sx, maxf(38.0, to.y + 12.0), signf(to.z) * (FZ + 34.0))
 		Game.ship_yaw = PI * 0.5 * sx
 
@@ -1619,11 +1733,13 @@ func _process(dt: float) -> void:
 	south_mat.set_shader_parameter("clean_a", fr[0])
 	south_mat.set_shader_parameter("clean_b", fr[1])
 	north_mat.set_shader_parameter("clean_a", fr[2])
-	side = player.side
-	# 플레이어를 따라다니는 것: 언덕 격자, 창틀, 먼 산, 모래 안개
-	var f: Vector3 = player.feet()
-	var inside: bool = player.mode == 3
 	dt = min(dt, 0.1)
+	cine.update(dt)
+	var show_: bool = cine.on()
+	# 플레이어를 따라다니는 것: 언덕 격자, 창틀, 먼 산, 모래 안개
+	var f: Vector3 = focus()
+	side = player.side if not show_ else (1 if f.z >= 0.0 else -1)
+	var inside: bool = player.mode == 3 and not show_
 	sun.visible = not inside
 	env.ambient_light_energy = 0.62 if inside else day.ambient_e
 	env.ambient_light_color = Color(0.95, 0.84, 0.72) if inside else env.ambient_light_color
@@ -1632,10 +1748,12 @@ func _process(dt: float) -> void:
 		if abs(dunes.position.x - sx) > 1.0 or dunes.position.z != 200.0 * side:
 			dunes.position = Vector3(sx, 0.0, 200.0 * side)
 			dunes.material_override.set_shader_parameter("center", Vector2(sx, 200.0 * side))
-		mountains.position.x = f.x - 6000.0
-		_place_mullions(f)
+		mountains.position.x = maxf(f.x, Game.X0 + 14000.0)   # 산은 땅 위에만
+		if not (show_ and cine.fast):
+			_place_mullions(f)
 		haze.global_position = Vector3(f.x - 20.0, 2.5, side * (FZ + 38.0))
-	city.update(f, dt)
+	if not (show_ and cine.fast):
+		city.update(f, dt)
 	sky.update(f, dt)
 	_update_vehicles(dt)
 	player.rig.update(dt, player.cam.global_transform, _cart["parts"]["wheel"] if player.mode != 5 else _ship["wheel"])
@@ -1654,6 +1772,12 @@ func _process(dt: float) -> void:
 		fan.rotate_object_local(Vector3.BACK, dt * 0.9)
 	# 안내 이름표: 가까운 것부터, 화면에서 겹치는 것은 뺀다. 잠긴 건물은 다음 차례 하나만
 	var cam: Camera3D = player.cam
+	inside = inside or show_   # 장면 중에는 이름표를 띄우지 않는다
+	if show_:
+		truck.get_node("Tag").visible = false
+		_ship["node"].get_node("Tag").visible = false
+		cart.get_node("Tag").visible = false
+		gondola.get_node("Tag").visible = false
 	var seen: Array = []
 	var next_id := ""
 	for h in Game.HUBS:
