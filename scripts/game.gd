@@ -191,6 +191,7 @@ const HUBS := [
 	{"id": "office", "short": "사무소", "name": "감독 사무소", "x": 114.0, "need": 150.0},
 	{"id": "glass", "short": "유리", "name": "유리 공방", "x": 188.0, "need": 400.0},
 	{"id": "robots", "short": "로봇", "name": "로봇 공방", "x": 150.0, "need": 1500.0},
+	{"id": "hangar", "short": "격납고", "name": "비행 격납고", "x": 350.0, "need": 3000.0},
 	{"id": "n_tools", "shop": "tools", "short": "북 공구상", "name": "북벽 공구상", "x": 40.0, "need": 0.0, "side": -1},
 	{"id": "n_garage", "shop": "garage", "short": "북 정비소", "name": "북벽 정비소", "x": 84.0, "need": 60.0, "side": -1},
 	{"id": "n_robots", "shop": "robots", "short": "북 로봇", "name": "북벽 로봇 공방", "x": 128.0, "need": 1500.0, "side": -1},
@@ -201,6 +202,20 @@ const WINDOWS := [
 	{"id": "boots", "name": "부츠 연구실", "x": 125.0, "y": 62.0},
 	{"id": "ctrl", "name": "관제실", "x": 215.0, "y": 140.0},
 ]
+
+# ── 비행 격납고 ──
+const JET := [   # 제트팩: 단계마다 [이름, 값, 연료(초)]
+	["제트팩", 60000.0, 20.0], ["보조 연료통", 300000.0, 38.0], ["대형 연료통", 2.5e6, 75.0], ["수소 전지", 2.5e7, 150.0],
+]
+const SHIP := [
+	{"name": "비행선", "cost": 3.0e6, "note": "K로 부르고 E로 탄다. 지붕을 넘어 건너편 벽으로도 간다"},
+	{"name": "세척 붐", "cost": 1.2e7, "note": "벽 옆에서 왼쪽 버튼을 누르고 날면 높이 10 m 띠를 닦는다"},
+	{"name": "쌍발 엔진", "cost": 5.0e7, "note": "비행선 속도 1.8배, 상승도 빨라진다"},
+	{"name": "대형 세척 붐", "cost": 2.0e8, "note": "한 번에 닦는 띠가 높이 10 m → 20 m"},
+]
+const SHIP_HOME := Vector3(320.0, 0.6, 127.0)   # 격납고 옆 계류장
+const SHIP_R := 6.5           # 기구가 벽에 닿지 않는 거리
+const SHIP_REACH := 26.0      # 붐이 닿는 거리(유리에서 비행선까지)
 
 # 하루: 시간대마다 하나씩 좋은 점이 있다
 const DAY_HOUR := 36.0         # 낮 한 시간이 실제 몇 초인가. 밤은 1.5배 빨리 간다
@@ -218,6 +233,11 @@ var cleaned := 0.0           # 내가 닦은 누적 면적(자동 포함)
 var hand_cleaned := 0.0      # 손으로 닦은 누적 면적(건물 개방 기준)
 var carried := 0.0           # 통에 든, 아직 정산 안 한 면적
 var carried_v := 0.0         # 같은 모래의 값(높이·콤보·러시 배율을 곱한 면적)
+var jet_lv := 0              # 제트팩 단계(0 없음)
+var fuel := 1.0              # 남은 연료 비율(나만, 저장하지 않는다)
+var ship_lv := 0             # 비행선 단계(0 없음)
+var ship_pos := SHIP_HOME    # 내 비행선 선실 바닥
+var ship_yaw := PI * 0.5
 var flying := 0.0            # 던져서 날아가는 캡슐에 든 면적
 var flying_v := 0.0
 var cart_lv := 0
@@ -348,7 +368,7 @@ func _setup_input() -> void:
 		"look_up": [KEY_UP], "look_down": [KEY_DOWN], "look_left": [KEY_LEFT], "look_right": [KEY_RIGHT],
 		"interact": [KEY_E], "boots": [KEY_F], "truck": [KEY_T], "jump": [KEY_SPACE], "run": [KEY_SHIFT], "help": [KEY_H],
 		"mouse_mode": [KEY_M], "quality": [KEY_G],
-		"gondola": [KEY_R], "cart": [KEY_C], "capsule": [KEY_Q], "accept": [KEY_V], "mute": [KEY_N], "music": [KEY_B], "turret": [KEY_Y], "surge": [KEY_Z], "flag": [KEY_J], "map": [KEY_TAB], "menu": [KEY_P], "wave": [KEY_X],
+		"gondola": [KEY_R], "cart": [KEY_C], "capsule": [KEY_Q], "accept": [KEY_V], "mute": [KEY_N], "music": [KEY_B], "turret": [KEY_Y], "surge": [KEY_Z], "flag": [KEY_J], "map": [KEY_TAB], "menu": [KEY_P], "wave": [KEY_X], "ship": [KEY_K],
 	}
 	for a in acts:
 		if not InputMap.has_action(a):
@@ -507,6 +527,11 @@ func next_goals() -> Array:
 		c.append([ROBOTS[0]["name"], ROBOTS[0]["cost"]])
 	if hub_open("garage") and turret_n < 2:
 		c.append(["살수 포탑", turret_cost()])
+	if hub_open("hangar"):
+		if jet_lv < JET.size():
+			c.append([JET[jet_lv][0], JET[jet_lv][1]])
+		if ship_lv < SHIP.size():
+			c.append([SHIP[ship_lv]["name"], SHIP[ship_lv]["cost"]])
 	if tool >= 2 and not has_wave:
 		c.append(["물결포", WAVE_COST])
 	if cable >= 2 and not has_boots:
@@ -650,6 +675,30 @@ func hub_open(id: String) -> bool:
 		if h["id"] == id:
 			return hand_cleaned >= h["need"]
 	return false
+
+func jet_sec() -> float:      # 가득 채웠을 때 떠 있는 시간
+	return JET[jet_lv - 1][2] if jet_lv > 0 else 1.0
+
+func boom_h() -> float:       # 세척 붐이 닦는 높이의 절반
+	return 10.0 if ship_lv >= 4 else 5.0
+
+# 비행선이 있을 수 있는 자리로 맞춘다: 두 벽과 그 사이 도시는 지붕(500 m) 위로만 넘는다
+func ship_fit(p: Vector3, old: Vector3) -> Vector3:
+	p.x = clampf(p.x, -260.0, LINE_LEN - 12.0)
+	p.y = clampf(p.y, 0.6, 620.0)
+	p.z = clampf(p.z, -(FACE_Z + 170.0), FACE_Z + 170.0)
+	var roof := WALL_H + 4.0
+	if p.x > -18.0 and absf(p.z) < FACE_Z + SHIP_R and p.y < roof:
+		if old.y >= roof - 0.01:
+			p.y = roof
+		elif absf(old.z) >= FACE_Z + SHIP_R - 0.01:
+			p.z = signf(old.z) * (FACE_Z + SHIP_R)
+		else:
+			p.x = -18.0
+	for h in HUBS:   # 지상 건물은 위로 넘는다
+		if h.get("side", 1) * p.z > 0.0 and absf(p.x - h["x"]) < 15.0 and absf(absf(p.z) - FACE_Z - 30.0) < 12.0:
+			p.y = maxf(p.y, 13.0)
+	return p
 
 func max_height() -> float:
 	return CABLE[cable]
@@ -971,6 +1020,17 @@ func do_order(kind: String, i: int, who: String, by := 1) -> void:
 			if turret_n > 0 and press < PRESS_MAX and spend(press_cost()):
 				press += 1
 				what = "수압 Lv.%d" % press
+		"jet":
+			if hub_open("hangar") and jet_lv < JET.size() and spend(JET[jet_lv][1]):
+				jet_lv += 1
+				fuel = 1.0
+				what = JET[jet_lv - 1][0]
+		"ship":
+			if hub_open("hangar") and ship_lv < SHIP.size() and spend(SHIP[ship_lv]["cost"]):
+				ship_lv += 1
+				what = SHIP[ship_lv - 1]["name"]
+				if ship_lv == 1:
+					upgraded.emit("ship")
 		"wave":
 			if tool >= 2 and not has_wave and spend(WAVE_COST):
 				has_wave = true
@@ -1034,12 +1094,14 @@ func upgrades() -> Dictionary:
 	return {"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "cart_lv": cart_lv, "has_caps": has_caps, "has_glide": has_glide, "has_boots": has_boots,
 		"furn": furn, "kiln": kiln, "medals": medals, "contracts_done": contracts_done, "perks": perks.duplicate(), "robots": robots.duplicate(), "mx": mx.duplicate(), "found": found.duplicate(),
 		"turret_n": turret_n, "turrets": turrets.duplicate(true), "press": press, "has_wave": has_wave, "flag": flag.duplicate(), "shift": shift, "front_0": front_0, "won": won,
-		"hats": hats, "brew": brew, "stations": stations.duplicate()}
+		"hats": hats, "brew": brew, "stations": stations.duplicate(), "jet_lv": jet_lv, "ship_lv": ship_lv}
 
 func apply_upgrades(u: Dictionary) -> void:
 	var g0 := has_gondola
 	var c0 := cart_lv
-	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won", "hats", "brew", "stations"]:
+	var s0 := ship_lv
+	var j0 := jet_lv
+	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won", "hats", "brew", "stations", "jet_lv", "ship_lv"]:
 		if u.has(k):
 			set(k, u[k])
 	for i in u.get("found", []):
@@ -1050,6 +1112,10 @@ func apply_upgrades(u: Dictionary) -> void:
 		upgraded.emit("gondola")
 	if cart_lv > 0 and c0 == 0:
 		upgraded.emit("cart")
+	if ship_lv > 0 and s0 == 0:
+		upgraded.emit("ship")
+	if jet_lv > j0:
+		fuel = 1.0
 
 func net_vals() -> PackedFloat64Array:
 	return PackedFloat64Array([money, earned, cleaned, hand_cleaned, stock, front_n, col_prog, storm, tod, income_ema, rate_ema, secs_done, furn_flow, truck_x, play_sec, truck_side, crew_rate, turret_rate])
@@ -1150,7 +1216,7 @@ func state_dict() -> Dictionary:
 		"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "has_boots": has_boots, "ctrl_visited": ctrl_visited,
 		"robots": robots, "mx": mx, "front_0": front_0, "front_n": front_n, "col_prog": col_prog, "hand_z": _pack_ints(hand.keys()), "partial": p,
 		"turret_n": turret_n, "turrets": turrets, "press": press, "has_wave": has_wave, "flag": flag, "shift": shift, "gondola_side": gondola_side, "truck_side": truck_side,
-		"hats": hats, "brew": brew, "stations": stations, "keg_n": keg_n, "keg_v": keg_v,
+		"hats": hats, "brew": brew, "stations": stations, "keg_n": keg_n, "keg_v": keg_v, "jet_lv": jet_lv, "ship_lv": ship_lv, "ship": [ship_pos.x, ship_pos.y, ship_pos.z, ship_yaw],
 		"gondola_x": gondola_x, "gondola_y": gondola_y, "truck_x": truck_x, "secs_done": secs_done, "play_sec": play_sec, "won": won, "tod": tod,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -1215,6 +1281,11 @@ func apply_state(d: Dictionary) -> void:
 	gondola_side = -1 if int(d.get("gondola_side", 1)) < 0 else 1; truck_side = -1 if int(d.get("truck_side", 1)) < 0 else 1
 	hats = int(d.get("hats", 1)) | 1; brew = clampi(int(d.get("brew", 0)), 0, BREW.size() - 1)
 	keg_n = clampi(int(d.get("keg_n", 0)), 0, 12); keg_v = maxf(0.0, float(d.get("keg_v", 0.0)))
+	jet_lv = clampi(int(d.get("jet_lv", 0)), 0, JET.size()); ship_lv = clampi(int(d.get("ship_lv", 0)), 0, SHIP.size()); fuel = 1.0
+	ship_pos = SHIP_HOME; ship_yaw = PI * 0.5
+	var sh = d.get("ship", [])
+	if ship_lv > 0 and typeof(sh) == TYPE_ARRAY and sh.size() == 4:
+		ship_pos = Vector3(float(sh[0]), float(sh[1]), float(sh[2])); ship_yaw = float(sh[3])
 	stations = [0]
 	for q in d.get("stations", []):
 		if int(q) in STATIONS and not stations.has(int(q)):
@@ -1259,6 +1330,7 @@ func reset_vars() -> void:
 	robots = [0, 0, 0, 0, 0, 0, 0]; mx = {"c": 0, "w": 0, "s": 0, "l": 0, "e": 0}
 	front_0 = BASE_COLS; front_n = 0; turret_n = 0; turrets = []; press = 0; has_wave = false; flag = {}; shift = 0; gondola_side = 1; truck_side = 1
 	wave_cd = 0.0; crew_rate = 0.0; turret_rate = 0.0
+	jet_lv = 0; fuel = 1.0; ship_lv = 0; ship_pos = SHIP_HOME; ship_yaw = PI * 0.5
 	hats = 1; brew = 0; stations = [0]; keg_n = 0; keg_v = 0.0; drunk = 0; drunk_t = 0.0; food = 0; food_t = 0.0; _sold = {}
 	col_prog = 0.0; hand.clear(); partial.clear(); partial_n.clear(); hand_n.clear(); _add_gates()
 	gondola_x = 20.0; gondola_y = 0.0; truck_x = 12.0; secs_done = 0; play_sec = 0.0; won = false; tod = 8.0

@@ -137,6 +137,38 @@ func model(path: String, parent: Node, pos: Vector3, scl: float, yaw_deg := 0.0)
 	parent.add_child(n)
 	return n
 
+# 움직이지 않는 조각들을 재질별로 한 메시로 합친다. 그리기 횟수가 조각 수가 아니라 재질 수만큼만 든다
+func bake(root: Node3D, keep: Array = []) -> void:
+	var groups := {}
+	var gone: Array = []
+	var walk := func(self_: Callable, n: Node, t: Transform3D) -> void:
+		for c in n.get_children():
+			if c in keep or not (c is Node3D) or not c.visible:
+				continue
+			var t2: Transform3D = t * c.transform
+			if c is MeshInstance3D and c.material_override != null and c.mesh.get_surface_count() == 1:
+				var key := "%d|%d|%d" % [c.material_override.get_instance_id(), c.layers, c.cast_shadow]
+				if not groups.has(key):
+					groups[key] = [c, SurfaceTool.new()]
+					groups[key][1].begin(Mesh.PRIMITIVE_TRIANGLES)
+				(groups[key][1] as SurfaceTool).append_from(c.mesh, 0, t2)
+				gone.append(c)
+			self_.call(self_, c, t2)
+	walk.call(walk, root, Transform3D.IDENTITY)
+	for k in groups:
+		var src: MeshInstance3D = groups[k][0]
+		var mi := MeshInstance3D.new()
+		mi.mesh = (groups[k][1] as SurfaceTool).commit()
+		mi.material_override = src.material_override
+		mi.layers = src.layers
+		mi.cast_shadow = src.cast_shadow
+		root.add_child(mi)
+	for g in gone:
+		if g.get_child_count() == 0:
+			g.free()
+		else:
+			g.mesh = null
+
 func set_layer(n: Node, bits: int) -> void:
 	if n is VisualInstance3D:
 		n.layers = bits
@@ -547,6 +579,32 @@ func glider() -> Node3D:
 			w.rotation.z = -sx * 0.10 * i
 		rod(g, Vector3(sx * 0.42, -0.24, -0.72), Vector3(sx * 0.75, 1.0, -0.30), 0.014, al)
 	rod(g, Vector3(-0.46, -0.24, -0.72), Vector3(0.46, -0.24, -0.72), 0.016, al)
+	return g
+
+# ── 제트팩: 연료통 둘과 노즐, 불꽃(F0, F1) ──
+func jetpack() -> Node3D:
+	var g := Node3D.new()
+	var hv := pbr(HIVIS, 0.35)
+	var wt := pbr(Color(0.88, 0.89, 0.88), 0.35)
+	var al := pbr(STEEL, 0.3, 0.9)
+	var dk := pbr(INK, 0.5, 0.3)
+	box(g, Vector3(0.30, 0.40, 0.10), Vector3(0, 0, 0.02), dk, 0.03)
+	var hot := pbr(Color(1.0, 0.46, 0.10), 0.5, 0.0, 7.0)
+	var core := pbr(Color(0.75, 0.90, 1.0), 0.5, 0.0, 8.0)
+	for i in 2:
+		var x := -0.13 + i * 0.26
+		cyl(g, 0.095, 0.40, Vector3(x, 0.02, -0.08), wt, Vector3.UP, -1.0, 20)
+		ball(g, 0.095, Vector3(x, 0.22, -0.08), hv)
+		cyl(g, 0.099, 0.05, Vector3(x, 0.08, -0.08), hv, Vector3.UP, -1.0, 20)
+		cyl(g, 0.085, 0.12, Vector3(x, -0.25, -0.08), al, Vector3.UP, 0.05, 18)
+		var f := Node3D.new()
+		f.name = "F%d" % i
+		f.position = Vector3(x, -0.31, -0.08)
+		g.add_child(f)
+		for q in [[0.070, 0.62, hot], [0.038, 0.34, core]]:
+			var c := cyl(f, 0.004, q[1], Vector3(0, -q[1] * 0.5, 0), q[2], Vector3.UP, q[0], 14)
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f.visible = false
 	return g
 
 # ── 분실물 상자 ──

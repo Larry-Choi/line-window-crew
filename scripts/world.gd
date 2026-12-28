@@ -53,6 +53,9 @@ var _wheels: Array = []
 var brush_ring: MeshInstance3D
 var _ring_r := -1.0
 var haze: GPUParticles3D
+var sky: Node3D               # 비행선·열기구(airship.gd)
+var ship_call = null          # 부른 비행선이 갈 곳
+var _ship := {}
 var hub_nodes: Array = []     # {data, label, pos, lights}
 var window_nodes: Array = []  # {data, label}
 var rooms := {}               # id → {origin, kiosk, exit, title}
@@ -129,6 +132,13 @@ func _ready() -> void:
 	city = load("res://scripts/city.gd").new()
 	city.world = self
 	add_child(city)
+	sky = load("res://scripts/airship.gd").new()
+	sky.world = self
+	add_child(sky)
+	_ship = sky.make(Game.suit)
+	add_child(_ship["node"])
+	add_child(_ship["boom"])
+	marker(_ship["node"], "비행선", Vector3(0.0, 3.6, 0.0)).name = "Tag"
 	sfx = load("res://scripts/sfx.gd").new()
 	sfx.world = self
 	var mus: Node = load("res://scripts/music.gd").new()
@@ -507,7 +517,8 @@ func _build_hubs() -> void:
 		root.position = pos
 		root.rotation.y = 0.0 if hs > 0 else PI
 		add_child(root)
-		collider(root, Vector3(10.0, 10.0, 10.0), Vector3(0.0, 5.0, 0.0))
+		var han: bool = h["id"] == "hangar"
+		collider(root, Vector3(17.0, 9.0, 13.0) if han else Vector3(10.0, 10.0, 10.0), Vector3(0.0, 5.0, 0.0))
 		var lights: Array = []
 		match h.get("shop", h["id"]):
 			"tools":
@@ -528,6 +539,8 @@ func _build_hubs() -> void:
 				lk.model("base/structure_tall.gltf", root, Vector3(-9.6, 0.0, 2.0), 3.6, -20.0)
 				lk.model("town/bench.gltf", root, Vector3(6.6, 0.0, -6.0), 5.0, 180.0)
 				lk.model("town/car_hatchback.gltf", root, Vector3(9.4, 0.0, -2.0), 4.4, 24.0)
+			"hangar":
+				_build_hangar(root)
 			"glass":
 				lk.model("base/basemodule_C.gltf", root, Vector3.ZERO, 5.2, 180.0)
 				_build_furnace(root)
@@ -538,7 +551,7 @@ func _build_hubs() -> void:
 				lk.model("base/cargodepot_A.gltf", root, Vector3(-12.5, 0.0, 4.0), 4.0, 165.0)
 		# 간판: 기둥 둘, 판, 글씨
 		var sg := Node3D.new()
-		sg.position = Vector3(0.0, 0.0, -7.6)
+		sg.position = Vector3(0.0, 0.0, -8.6 if han else -7.6)
 		root.add_child(sg)
 		for x in [-3.6, 3.6]:
 			lk.rod(sg, Vector3(x, 0.0, 0.0), Vector3(x, 5.0, 0.0), 0.09, lk.pbr(Looks.STEEL, 0.35, 0.8))
@@ -555,6 +568,59 @@ func _build_hubs() -> void:
 			lights.append(ol)
 		var l := marker(self, h["name"], pos + Vector3(0.0, 9.6, 0.0))
 		hub_nodes.append({"data": h, "label": l, "pos": pos, "lights": lights})
+
+# 비행 격납고: 둥근 지붕, 반쯤 열린 문, 계류탑
+func _build_hangar(root: Node3D) -> void:
+	var shell := lk.pbr(Color(0.80, 0.81, 0.80), 0.42, 0.25)
+	var rib := lk.pbr(HIVIS, 0.42)
+	var dk := lk.pbr(INK, 0.55, 0.2)
+	var R := 8.2
+	for i in 12:   # 지붕은 넓은 판을 둥글게 이어 붙인다
+		var a := PI * (i + 0.5) / 12.0
+		var p := lk.box(root, Vector3(R * PI / 12.0 + 0.12, 0.30, 13.0), Vector3(cos(a) * R, sin(a) * R * 0.98, 0.0), shell, 0.04)
+		p.rotation.z = a - PI * 0.5
+	for z in [-6.5, -2.2, 2.2, 6.5]:
+		for i in 12:
+			var a2 := PI * (i + 0.5) / 12.0
+			var p2 := lk.box(root, Vector3(R * PI / 12.0 + 0.2, 0.42, 0.34), Vector3(cos(a2) * (R + 0.1), sin(a2) * (R + 0.1) * 0.98, z), rib if absf(z) > 5.0 else dk, 0.03)
+			p2.rotation.z = a2 - PI * 0.5
+	# 앞뒤 벽: 높이를 원에 맞춘 세로 판
+	for i in 13:
+		var x := -7.4 + i * 1.233
+		var hh := sqrt(maxf(0.1, 7.95 * 7.95 - x * x)) * 0.97
+		var open := absf(x) < 2.6
+		lk.box(root, Vector3(1.20, hh, 0.18), Vector3(x, hh * 0.5, 5.9), shell, 0.02)
+		if open:
+			var gap := 4.6
+			lk.box(root, Vector3(1.20, hh - gap, 0.18), Vector3(x, gap + (hh - gap) * 0.5, -5.9), shell, 0.02)
+		else:
+			lk.box(root, Vector3(1.20, hh, 0.18), Vector3(x, hh * 0.5, -5.9), shell if i % 2 == 0 else lk.pbr(Color(0.68, 0.70, 0.70), 0.42, 0.25), 0.02)
+	lk.box(root, Vector3(6.4, 0.3, 0.4), Vector3(0, 4.6, -6.0), rib, 0.05)
+	lk.box(root, Vector3(6.2, 4.5, 0.1), Vector3(0, 2.25, -5.2), lk.pbr(Color(1.0, 0.80, 0.52), 0.7, 0.0, 0.7), 0.0)
+	# 문 안쪽에 걸린 제트팩들과 작업대
+	for i in 3:
+		var jp: Node3D = lk.jetpack()
+		jp.position = Vector3(-1.9 + i * 1.9, 2.1, -5.6)
+		jp.scale = Vector3.ONE * 2.3
+		root.add_child(jp)
+	lk.box(root, Vector3(5.6, 0.9, 0.7), Vector3(0, 0.45, -5.75), dk, 0.05)
+	# 계류탑과 바람 자루
+	var al := lk.pbr(Looks.STEEL, 0.32, 0.85)
+	var m := Node3D.new()
+	m.position = Vector3(-14.5, 0.0, -3.0)
+	root.add_child(m)
+	for q in [Vector3(-1.2, 0, -1.2), Vector3(1.2, 0, -1.2), Vector3(1.2, 0, 1.2), Vector3(-1.2, 0, 1.2)]:
+		lk.rod(m, q, Vector3(q.x * 0.25, 11.0, q.z * 0.25), 0.09, al)
+	for y in [2.5, 5.0, 7.5, 10.0]:
+		var w: float = lerpf(2.4, 0.6, y / 11.0) + 0.1
+		lk.box(m, Vector3(w, 0.10, w), Vector3(0, y, 0), rib, 0.02)
+	lk.ball(m, 0.4, Vector3(0, 11.3, 0), lk.pbr(Color(1.0, 0.25, 0.12), 0.4, 0.0, 3.0))
+	var sock := lk.pbr(Color(0.95, 0.45, 0.10), 0.8)
+	lk.rod(root, Vector3(10.6, 0, -4.0), Vector3(10.6, 7.0, -4.0), 0.07, al)
+	lk.cyl(root, 0.42, 2.4, Vector3(11.9, 6.7, -4.0), sock, Vector3(1.0, -0.12, 0.0), 0.20, 16)
+	lk.bake(root)
+	lk.model("base/containers_A.gltf", root, Vector3(11.5, 0.0, 2.0), 4.4, 20.0)
+	lk.model("base/cargo_A_stacked.gltf", root, Vector3(10.4, 0.0, -1.2), 2.8, -12.0)
 
 func _build_desert_props() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1118,6 +1184,9 @@ func _on_upgraded(kind: String) -> void:
 		Game.cart_yaw = -PI * 0.5
 		_cart_prev = Game.cart_pos
 		Game.toast.emit("카트가 생겼습니다. C로 부르고 E로 탑니다", true)
+	elif kind == "ship":
+		Game.ship_pos = Game.SHIP_HOME
+		Game.toast.emit("비행선이 생겼습니다. K로 부르고 E로 탑니다", true)
 
 # 다른 작업장(방)의 상태로 유리와 분실물을 다시 만든다
 func rebuild() -> void:
@@ -1132,6 +1201,7 @@ func rebuild() -> void:
 	_caps.clear()
 	gondola_call = null
 	cart_call = null
+	ship_call = null
 	truck.position.x = Game.truck_x
 	_cart_prev = Game.cart_pos
 	events.rebuild()
@@ -1284,6 +1354,23 @@ func clean_brush(px: float, py: float, r: float, sd := 1) -> float:
 		events.on_wipe(px, py, r, got, true, sd)
 	return got
 
+# 네모난 띠를 닦는다(비행선 세척 붐)
+func clean_rect(px: float, py: float, hx: float, hy: float, sd := 1) -> float:
+	if not Game.auto_settle() and Game.cap() - Game.carried <= 0.001:
+		return 0.0
+	px = roundi(px * 100.0) / 100.0
+	py = roundi(py * 100.0) / 100.0
+	hx = roundi(clampf(hx, 0.05, 15.0) * 100.0) / 100.0
+	hy = roundi(clampf(hy, 0.05, 25.0) * 100.0) / 100.0
+	var got := mark_rect(px, py, hx, hy, sd)
+	if got > 0.0:
+		Game.add_manual(got, maxf(0.0, py), sd)
+		Net.claim(got)
+		Net.stroke(px, py, hx, hy, sd, 2)
+	if events:
+		events.on_wipe(px, py, hy, got, true, sd)
+	return got
+
 # 지나간 띠를 닦는다
 func clean_swath(x0: float, y0: float, x1: float, y1: float, r: float, sd := 1) -> float:
 	var d := Vector2(x1 - x0, y1 - y0).length()
@@ -1398,6 +1485,14 @@ func call_cart(at: Vector2) -> void:
 		var from_w: bool = Game.cart_pos.x < at.x and at.x > 170.0
 		Game.cart_pos = Vector2(at.x + (-150.0 if from_w else 150.0), signf(at.y) * (FZ + 13.0))
 
+func call_ship(to: Vector3) -> void:   # 멀리 있으면 가까운 하늘에서 나타나 내려온다
+	ship_call = to
+	var flat := Vector2(Game.ship_pos.x - to.x, Game.ship_pos.z - to.z)
+	if flat.length() > 230.0 or Game.ship_pos.z * to.z < 0.0:
+		var sx := 1.0 if to.x < 240.0 or Game.ship_pos.x > to.x else -1.0
+		Game.ship_pos = Vector3(to.x + 190.0 * sx, maxf(38.0, to.y + 12.0), signf(to.z) * (FZ + 34.0))
+		Game.ship_yaw = PI * 0.5 * sx
+
 func fly_capsule(from: Vector3, a: float, v: float) -> void:
 	var n: Node3D = lk.capsule()
 	add_child(n)
@@ -1423,7 +1518,7 @@ func _update_vehicles(dt: float) -> void:
 			Game.sound.emit("thud")
 	_goff = lerpf(_goff, 1.9 + clampf((Game.brush_r() - 0.9) * 1.05, 0.0, 4.6), min(1.0, dt * 3.0))
 	gondola.visible = Game.has_gondola
-	gondola.get_node("Tag").visible = player.mode in [0, 4] and Game.gondola_side == player.side and player.global_position.distance_to(gondola.position) > 9.0
+	gondola.get_node("Tag").visible = player.mode in [0, 4, 5] and Game.gondola_side == player.side and player.global_position.distance_to(gondola.position) > 9.0
 	place_gondola(_gond, Game.gondola_x, Game.gondola_y, _goff, Game.gondola_side)
 	# 카트
 	cart.visible = Game.cart_lv > 0
@@ -1454,6 +1549,33 @@ func _update_vehicles(dt: float) -> void:
 		var a1 := Vector3(Game.cart_pos.x, 2.6, cs * (FZ + 0.72))
 		_roller_arm.global_transform = Transform3D(lk._basis_y(a1 - a0) * Basis.from_scale(Vector3(1.0, a0.distance_to(a1), 1.0)), (a0 + a1) * 0.5)
 		player.rig.puffs.global_position = Vector3(Game.cart_pos.x, 2.4, cs * (FZ + 0.6))
+	# 비행선: 사기 전에는 격납고 옆에 전시되어 있다
+	_ship["node"].visible = Game.ship_lv > 0 or (player.side > 0 and player.mode != 3)
+	if Game.ship_lv < 1:
+		Game.ship_pos = Game.SHIP_HOME + Vector3(0, sin(Time.get_ticks_msec() * 0.0009) * 0.12, 0)
+	var sv: float = 0.0
+	if ship_call != null and player.mode != 5:
+		var to3: Vector3 = ship_call - Game.ship_pos
+		var fl := Vector2(to3.x, to3.z).length()
+		if to3.length() < 0.05:
+			ship_call = null
+		else:
+			sv = minf(46.0, 1.2 + fl * 0.75)
+			var fwd := Vector2(-sin(Game.ship_yaw), -cos(Game.ship_yaw))
+			var gx := move_toward(Game.ship_pos.x, ship_call.x, absf(to3.x) / maxf(fl, 0.01) * sv * dt + 0.2 * dt)
+			var gz := move_toward(Game.ship_pos.z, ship_call.z, absf(to3.z) / maxf(fl, 0.01) * sv * dt + 0.2 * dt)
+			var gy := move_toward(Game.ship_pos.y, maxf(ship_call.y, fl * 0.16), (4.0 + absf(to3.y) * 0.8) * dt)
+			Game.ship_pos = Vector3(gx, gy, gz)
+			var ry2: float = atan2(-to3.x, -to3.z) if fl > 16.0 else (PI * 0.5 if sin(Game.ship_yaw) > 0.0 else -PI * 0.5)
+			Game.ship_yaw = lerp_angle(Game.ship_yaw, ry2, min(1.0, dt * 1.8))
+	sky.place(_ship, Game.ship_pos, Game.ship_yaw, player.steer if player.mode == 5 else 0.0, player.ship_v if player.mode == 5 else sv, dt)
+	sky.place_boom(_ship, player.mode == 5 and player.rolling, Game.ship_pos, Game.ship_yaw, player.side, dt)
+	_ship["alt"].text = "%d m   %d km/h" % [int(Game.ship_pos.y), int(absf(player.ship_v) * 3.6)] if player.mode == 5 else ""
+	var stag: Label3D = _ship["node"].get_node("Tag")
+	stag.visible = player.mode != 5 and player.mode != 3 and not player.in_city() and Game.ship_pos.z * player.side > 0.0 and player.feet().distance_to(Game.ship_pos) > 10.0 and player.feet().distance_to(Game.ship_pos) < 320.0
+	stag.text = "비행선" if Game.ship_lv > 0 else "비행선 (격납고에서 판매)"
+	if _ship["boom"].visible:
+		player.rig.puffs.global_position = _ship["boom"].position + Vector3(0, 0, 0.6 * player.side)
 	# 캡슐
 	for i in range(_caps.size() - 1, -1, -1):
 		var c: Dictionary = _caps[i]
@@ -1514,8 +1636,9 @@ func _process(dt: float) -> void:
 		_place_mullions(f)
 		haze.global_position = Vector3(f.x - 20.0, 2.5, side * (FZ + 38.0))
 	city.update(f, dt)
+	sky.update(f, dt)
 	_update_vehicles(dt)
-	player.rig.update(dt, player.cam.global_transform, _cart["parts"]["wheel"])
+	player.rig.update(dt, player.cam.global_transform, _cart["parts"]["wheel"] if player.mode != 5 else _ship["wheel"])
 	# 정산 트럭은 부른 곳으로 달려간다
 	var tx: float = move_toward(truck.position.x, Game.truck_x, clampf(abs(truck.position.x - Game.truck_x) * 2.0, 3.0, 30.0) * dt)
 	var moved: float = tx - truck.position.x

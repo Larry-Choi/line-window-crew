@@ -1,7 +1,7 @@
 extends Node
 ## 효과음. 한 번 나는 소리와, 상태에 따라 음량이 바뀌는 반복음.
 
-const LOOPS := ["wipe_cloth", "wipe_rubber", "wipe_spray", "wipe_motor", "wind", "cart", "winch", "sand", "robot", "city"]
+const LOOPS := ["wipe_cloth", "wipe_rubber", "wipe_spray", "wipe_motor", "wind", "cart", "winch", "sand", "robot", "city", "jet", "prop"]
 const VOL := {"step": -20.0, "tick": -14.0, "buy": -6.0, "click": -12.0, "cash": -5.0, "full": -9.0, "horn": -12.0, "thud": -9.0, "sector": -5.0, "sparkle": -8.0, "whoosh": -9.0, "charge": -9.0, "surge": -4.0, "train": -7.0, "bell": -11.0, "glug": -8.0}
 var world: Node
 var _st := {}
@@ -61,7 +61,7 @@ func _process(dt: float) -> void:
 	var w: bool = p.wiping
 	var t: int = Game.tool
 	var pc: float = 1.0 + (Game.combo - 1.0) * 0.12 + (0.12 if Game.rush > 0.0 else 0.0)
-	var foot: bool = p.mode != 4
+	var foot: bool = p.mode < 4
 	_set_loop("wipe_cloth", 0.30 if w and foot and t == 0 else 0.0, pc, dt)
 	_set_loop("wipe_rubber", 0.26 if w and foot and (t == 1 or t == 2) else 0.0, pc * (0.86 if t == 2 else 1.0), dt)
 	_set_loop("wipe_spray", 0.34 if w and foot and t == 3 else 0.0, pc, dt)
@@ -75,6 +75,8 @@ func _process(dt: float) -> void:
 	var g: float = 1.0 if p.mode == 1 and p.moving > 0.1 else 0.0
 	_set_loop("winch", 0.16 * g, 1.0 + 0.1 * Game.winch, dt)
 	_set_loop("robot", 0.0 if inside else 0.15 * world.crew.noise(), 1.0, dt)
+	_set_loop("jet", 0.10 + 0.24 * p.thrust if p.thrust > 0.0 else 0.0, 0.8 + 0.35 * p.thrust, dt)
+	_set_loop("prop", 0.13 + 0.12 * clampf(absf(p.ship_v) / 30.0, 0.0, 1.0) if p.mode == 5 else 0.0, 0.8 + absf(p.ship_v) / 60.0 + absf(p.ship_vy) / 60.0, dt)
 	_set_loop("city", 0.16 if p.in_city() and not inside else 0.0, 1.0, dt)
 	_set_loop("sand", 0.36 if p.unloading else 0.0, 1.0 + 0.5 * p.unload_progress(), dt)
 	if p.unloading:

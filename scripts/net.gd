@@ -9,7 +9,7 @@ signal changed                 # 명단이나 연결 상태가 바뀌었다
 const PORT := 24565
 const LAN_PORT := 24566
 const MAX := 4
-const VER := 5                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
+const VER := 6                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
 const CHUNK := 180000          # 큰 상태는 이만큼씩 나눠 보낸다(스팀 한 묶음 한도가 512 KB)
 const Avatar := preload("res://scripts/avatar.gd")
 const SteamLink := preload("res://scripts/steam_link.gd")
@@ -304,6 +304,8 @@ func _welcome(d, roster: Dictionary, extra: Dictionary) -> void:
 	Game.gondola_y = 0.0
 	Game.gondola_side = 1 if at.z >= 0.0 else -1
 	Game.cart_pos = Vector2(maxf(4.0, at.x + slot * 5.0), 116.0 * Game.gondola_side)
+	Game.ship_pos = Game.SHIP_HOME + Vector3(0, 0, 16.0 * slot)
+	Game.ship_yaw = PI * 0.5
 	world.rebuild()
 	world.truck.position.x = extra["truck"]
 	world.events.net_apply(extra["ev"])
@@ -429,10 +431,10 @@ func _resynced(d) -> void:
 	world.rebuild()
 
 # ── 자세 ──
-const N := 29
+const N := 34
 func pack(s) -> PackedFloat32Array:
-	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0)
-	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0), s.hat, s.kegs, s.drunk])
+	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0) | (256 if s.jet else 0)
+	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0), s.hat, s.kegs, s.drunk, s.ship.x, s.ship.y, s.ship.z, s.ship_yaw, s.thrust])
 
 func _sane(a: PackedFloat32Array) -> bool:
 	if a.size() != N:
@@ -440,7 +442,7 @@ func _sane(a: PackedFloat32Array) -> bool:
 	for f in a:
 		if is_nan(f) or is_inf(f):
 			return false
-	return a[0] >= 0.0 and a[0] <= 4.0 and a[22] > 0.0 and a[22] < 20.0 and a[23] >= 0.0 and a[23] < Game.TOOLS.size()
+	return a[0] >= 0.0 and a[0] <= 5.0 and a[22] > 0.0 and a[22] < 20.0 and a[23] >= 0.0 and a[23] < Game.TOOLS.size()
 
 @rpc("any_peer", "unreliable_ordered", "call_remote", 1)
 func c_state(a: PackedFloat32Array) -> void:

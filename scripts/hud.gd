@@ -10,6 +10,8 @@ var player: Node
 var root: Control
 var money_l: Label
 var bucket_bar: ProgressBar
+var fuel_l: Label
+var fuel_bar: ProgressBar
 var bucket_l: Label
 var stat_l: Label
 var prog_l: Label
@@ -113,6 +115,18 @@ func _ready() -> void:
 	bg.set_corner_radius_all(3)
 	bucket_bar.add_theme_stylebox_override("background", bg)
 	v.add_child(bucket_bar)
+	fuel_l = _lab("", 13, MUTE)
+	v.add_child(fuel_l)
+	fuel_bar = ProgressBar.new()
+	fuel_bar.custom_minimum_size = Vector2(230, 7)
+	fuel_bar.show_percentage = false
+	fuel_bar.max_value = 1.0
+	fuel_bar.add_theme_stylebox_override("background", bg)
+	var ff := StyleBoxFlat.new()
+	ff.bg_color = Color(1.0, 0.62, 0.18)
+	ff.set_corner_radius_all(3)
+	fuel_bar.add_theme_stylebox_override("fill", ff)
+	v.add_child(fuel_bar)
 	combo_l = _lab("", 17, Color(1.0, 0.83, 0.3), true)
 	v.add_child(combo_l)
 	stat_l = _lab("", 13, MUTE)
@@ -399,6 +413,8 @@ func _draw_compass() -> void:
 		add.call("작업 로봇", rb, Color(0.62, 0.93, 1.0))
 	if Game.cart_lv > 0 and player.mode != 4:
 		add.call(over.call(Game.cart_pos.y) + "카트", world.cart.position, Color(0.55, 0.92, 0.55))
+	if Game.ship_lv > 0 and player.mode != 5:
+		add.call(over.call(Game.ship_pos.z) + "비행선", Game.ship_pos, Color(0.80, 0.72, 1.0))
 	if Game.has_gondola and player.mode != 1:
 		add.call(over.call(Game.gondola_side) + "곤돌라", world.gondola.position, Color(1.0, 0.62, 0.40))
 	if not Game.auto_settle():
@@ -496,6 +512,7 @@ func _build_help() -> void:
 		"Y: 살수 포탑 세우기·거두기 · Z: 물결포(누르고 있다가 놓기) · J: 로봇 작업 깃발",
 		"벽을 뚫은 통로(235 m 지점부터 1 km마다)로 도시와 건너편 북벽에 갑니다. 카트도 지나갑니다",
 		"북벽은 때가 굳어 단가가 1.5배 · 도시에는 맥줏집, 모자 가게, 노점, 고속철역",
+		"350 m 지점 비행 격납고(손으로 3,000 m²): 제트팩(공중에서 Space), 비행선(K로 부르기)",
 		"M: 마우스 방식(원격 접속이면 커서, 직접 앉아서 하면 고정이 편합니다)",
 		"P: 함께하기(멀티)와 음량 · X: 손 흔들기, 함께할 때는 동료에게 위치 신호",
 		"G: 그래픽 · N: 소리 · B: 배경음악 · Tab: 벽 지도 · H: 이 안내 여닫기",
@@ -614,6 +631,37 @@ func _items() -> Array:
 	var out: Array = []
 	var m := Game.money
 	match shop_id:
+		"stand":
+			var st: Dictionary = player._my_stand()
+			if st.is_empty():
+				st = world.city.near_stand(Vector2(player.global_position.x, player.global_position.z))
+			if st.is_empty():
+				return out
+			var pr := Game.stand_price(st["gate"], st["i"])
+			var by_cart: bool = world.city.near_stand(Game.cart_pos, 18.0) == st and Game.cart_lv > 0
+			if Game.keg_n > 0:
+				out.append(_row("케그 %d통 팔기   +%s 리얄" % [Game.keg_n, Game.fmt(floor(Game.keg_v * pr))], "지금 시세 ×%.2f" % pr if by_cart else "카트를 휴게소 앞에 세워야 판다. C로 부른다", by_cart, func(): player.sell_kegs(st)))
+			else:
+				out.append(_row("케그 삽니다   한 통 %s 리얄" % Game.fmt(floor(Game.BREW[Game.brew][2] * pr)), "도시의 맥줏집에서 %s 케그를 카트에 싣고 오면 지금 시세 ×%.2f에 산다" % [Game.BREW[Game.brew][0], pr], false, func(): pass))
+			out.append(_row("캔맥주   %s 리얄" % Game.fmt(Game.beer_cost()), "취기 한 단계: 손으로 닦은 값 +%d%%. 깰 때까지 카트 시동이 안 걸린다" % int(Game.DRUNK_PAY * 100.0), m >= Game.beer_cost() and Game.drunk < Game.DRUNK_MAX, func(): Game.order("beer")))
+			out.append(_row("해장 라면   %s 리얄" % Game.fmt(Game.soup_cost()), "바로 술이 깬다" if Game.drunk > 0 else "멀쩡하면 필요 없다", Game.drunk > 0 and m >= Game.soup_cost(), func(): Game.order("soup")))
+			var names: Array = []
+			for i in Game.STANDS.size():
+				var sd: Dictionary = Game.STANDS[i]
+				names.append("%s 통로에서 %d m: ×%.2f%s" % ["남벽" if sd["side"] > 0 else "북벽", int(sd["dx"]), Game.stand_price(st["gate"], i), "(여기)" if i == st["i"] else ""])
+			out.append(_row("오늘의 시세판", " · ".join(names), false, func(): pass))
+		"hangar":
+			if Game.jet_lv < Game.JET.size():
+				var jt: Array = Game.JET[Game.jet_lv]
+				out.append(_row("%s   %s 리얄" % [jt[0], Game.fmt(jt[1])], "공중에서 Space를 한 번 더 누르면 떠오른다. 떠 있는 채로 닦고, 창문에도 들어간다. 연료 %d초, 발을 디디면 찬다" % int(jt[2]) if Game.jet_lv == 0 else "연료 %d초 → %d초" % [int(Game.jet_sec()), int(jt[2])], m >= jt[1], func(): Game.order("jet")))
+			else:
+				out.append(_row("제트팩   모든 부품 장착", "연료 %d초" % int(Game.jet_sec()), false, func(): pass))
+			for i in Game.SHIP.size():
+				var sp2: Dictionary = Game.SHIP[i]
+				if Game.ship_lv > i:
+					out.append(_row("%s   보유" % sp2["name"], sp2["note"], false, func(): pass))
+				else:
+					out.append(_row("%s   %s 리얄" % [sp2["name"], Game.fmt(sp2["cost"])], sp2["note"], Game.ship_lv == i and m >= sp2["cost"], func(): Game.order("ship")))
 		"pub":
 			var bc := Game.beer_cost()
 			var d1: int = mini(Game.DRUNK_MAX, Game.drunk + 1)
@@ -763,6 +811,10 @@ func _process(dt: float) -> void:
 		fill.bg_color = HIVIS if f >= 0.999 else Color(0.11, 0.64, 0.84)
 		fill.set_corner_radius_all(3)
 		bucket_bar.add_theme_stylebox_override("fill", fill)
+	fuel_l.visible = Game.jet_lv > 0 and (Game.fuel < 0.999 or player.jet)
+	fuel_bar.visible = fuel_l.visible
+	fuel_l.text = "제트팩 연료 %d초" % int(Game.fuel * Game.jet_sec())
+	fuel_bar.value = Game.fuel
 	var p: Vector3 = player.feet()
 	var sp: float = world.sector_progress(p.x, max(p.y, 0.0), player.side)
 	var hy: float = max(p.y, 0.0)
@@ -877,7 +929,9 @@ func _team_panel() -> void:
 		var q = a.rig.s
 		team_l[i][0].text = a.title
 		team_l[i][0].add_theme_color_override("font_color", a.tag.modulate)
-		var where: String = ["지상", "곤돌라 %d m" % int(q.gond.y), "벽 %d m" % int(q.wall.y), "실내", "카트"][q.mode]
+		var where: String = ["지상", "곤돌라 %d m" % int(q.gond.y), "벽 %d m" % int(q.wall.y), "실내", "카트", "비행선 %d m" % int(q.ship.y)][q.mode]
+		if q.jet:
+			where = "제트팩 %d m" % int(q.pos.y)
 		if q.side != player.side:
 			where = ("북벽 " if q.side < 0 else "남벽 ") + where
 		team_l[i][1].text = "%s%s · %d m 거리" % [where, "" if Game.auto_settle() else " · 통 %d%%" % int(a.fill * 100.0), int(me.distance_to(q.feet()))]

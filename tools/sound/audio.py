@@ -76,3 +76,6 @@ for v in range(46):   # 멀리서 웅성거리는 말소리: 모음 모양 띠�
         for h in range(1,14): y+=np.exp(-((h*f0-F)/260)**2)*np.sin(2*np.pi*h*f0*(1+.03*np.sin(tt*9))*tt+h)
         i=int(SR*at); idx=(i+np.arange(L))%n; np.add.at(x,idx,y*np.sin(np.pi*np.arange(L)/L)*rng.uniform(.3,1)); at+=rng.uniform(.13,.30)
 save('city',x/np.abs(x).max()+.30*filt(noise(D),120,900)/3,.6)
+# 제트팩 분사(반복)와 비행선 프로펠러(반복)
+D=1.5; save('jet',filt(noise(D),60,700)*lfo(D,24,.25)+.55*filt(noise(D),700,5200)*lfo(D,36,.3)+.25*sum(np.sin(2*np.pi*round(f*D)*t(D)/D) for f in(58,87,116)))
+save('prop',sum(a*np.sin(2*np.pi*round(f*D)*t(D)/D) for f,a in((52,1),(104,.7),(156,.45),(208,.3),(312,.15)))*lfo(D,20,.45)*.6+.25*filt(noise(D),200,1400)*lfo(D,20,.6))

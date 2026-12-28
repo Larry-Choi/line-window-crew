@@ -14,7 +14,8 @@ const PEOPLE := preload("res://shaders/people.gdshader")
 const KIT := preload("res://shaders/kit.gdshader")
 const SLOT := 20.0           # 앞줄 건물 간격
 const KINDS := [["A", 14.0], ["C", 14.0], ["B", 11.6], ["D", 11.6], ["E", 9.6], ["F", 9.6], ["G", 9.6], ["H", 9.6]]
-const PEOPLE_N := 230
+const PEOPLE_N := 150
+const CROWD := [[0.0, 0.55], [2.0, 0.22], [5.5, 0.16], [8.0, 0.52], [10.5, 0.30], [15.0, 0.26], [17.5, 0.66], [20.0, 1.0], [22.5, 0.90], [24.0, 0.55]]   # 시각마다 거리에 나온 주민 비율. 한낮은 더워서 한산하고 저녁에 붐빈다
 const PEOPLE_SPAN := 340.0
 
 var world: Node
@@ -667,11 +668,12 @@ func _build_stands() -> void:
 		n.add_child(o)
 		var lb := _label(n, "", Vector3(0, 5.8, 0))
 		lb.modulate = Color(1.0, 0.78, 0.36)
+		world.collider(n, Vector3(6.2, 1.3, 1.0), Vector3(0, 0.65, -1.6))
 		stands.append({"node": n, "gate": -1, "i": 0, "price": p, "label": lb})
 
-func near_stand(at: Vector2) -> Dictionary:
+func near_stand(at: Vector2, r := 16.0) -> Dictionary:
 	for s in stands:
-		if s["gate"] >= 0 and Vector2(s["node"].position.x - at.x, s["node"].position.z - at.y).length() < 16.0:
+		if s["gate"] >= 0 and Vector2(s["node"].position.x - at.x, s["node"].position.z - at.y).length() < r:
 			return s
 	return {}
 
@@ -767,6 +769,7 @@ func update(f: Vector3, dt: float) -> void:
 		if people.position.x != px:
 			people.position.x = px
 			_people_mat.set_shader_parameter("cx", px)
+		_people_mat.set_shader_parameter("crowd", crowd())
 		var nt: float = world.night
 		for i in _lamps.size():
 			var lx := snappedf(f.x, 28.0) + (i / 2 - 1.5) * 28.0 + (7.0 if i % 2 == 0 else 21.0)
@@ -805,6 +808,12 @@ func update(f: Vector3, dt: float) -> void:
 			var d2: float = s["node"].position.distance_to(f)
 			s["label"].visible = Game.keg_n > 0 and not inside and not in_city and s["node"].position.z * f.z > 0.0 and d2 > 12.0 and d2 < 700.0
 			s["label"].text = "휴게소 ×%.2f · %d m" % [pr, int(d2)]
+
+func crowd() -> float:
+	for i in CROWD.size() - 1:
+		if Game.tod <= CROWD[i + 1][0]:
+			return lerpf(CROWD[i][1], CROWD[i + 1][1], (Game.tod - CROWD[i][0]) / (CROWD[i + 1][0] - CROWD[i][0]))
+	return CROWD[0][1]
 
 func _place_stands(f: Vector3) -> void:   # 가까운 휴게소 셋
 	var c: Array = []

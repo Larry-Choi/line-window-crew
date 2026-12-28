@@ -116,7 +116,7 @@ func _process(raw: float) -> void:
 func _spot(q, dx: float, dy: float) -> Vector2:
 	var p: Vector3 = q.feet()
 	var x: float = clampf(p.x + rng.randf_range(-dx, dx), 2.0, Game.LINE_LEN - 2.0)
-	if q.mode == 1 or q.mode == 2:
+	if q.mode == 1 or q.mode == 2 or q.jet:
 		var top: float = Game.max_height() + 2.0 if q.mode == 1 else Game.WALL_H - 2.0
 		return Vector2(x, clampf(p.y + 1.2 + rng.randf_range(-dy, dy), 0.8, top))
 	return Vector2(x, rng.randf_range(0.8, 2.6))
@@ -470,7 +470,7 @@ func _finds(dt: float) -> void:
 		f["tag"].visible = not inside and d < 90.0 and d > 5.0
 		var got: bool = d < (4.4 if world.player.mode == 4 else 2.6)
 		if at.y > 0.0:
-			got = p.z * at.z > 0.0 and abs(p.x - at.x) < 3.6 and p.y > at.y - 3.2 and p.y < at.y + 2.2 and (world.player.mode == 1 or world.player.mode == 2)
+			got = p.z * at.z > 0.0 and abs(p.x - at.x) < 3.6 and p.y > at.y - 3.2 and p.y < at.y + 2.2 and (world.player.mode in [1, 2] or world.player.jet)
 		if got and not inside and not f.has("sent"):
 			f["sent"] = true
 			Game.order("find", i)

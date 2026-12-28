@@ -109,6 +109,9 @@ func _host() -> void:
 	Game.turret_n = 1
 	ok("참가자가 세운 포탑", await until(func(): return Game.turrets.size() == 1, 40.0))
 	ok("참가자가 북벽을 닦았다", await until(func(): return Game.side_done(-1) > 0.0, 40.0))
+	Game.ship_lv = 2
+	Game.jet_lv = 1
+	ok("참가자의 비행선이 북벽을 닦는다", await until(func(): return Net.others().any(func(q): return q.mode == 5 and q.ship.z < -100.0 and q.rolling), 40.0))
 	ok("참가자가 꽂은 깃발", await until(func(): return not Game.flag.is_empty(), 40.0))
 	Game.robots = [3, 2, 1, 1, 0, 1, 0]
 	await secs(8.0)
@@ -183,10 +186,29 @@ func _join() -> void:
 			world.clean_swath(296.0, 0.5 + i, 312.0, 0.5 + i, 0.7, -1)
 			world.player.wiping = true
 			await get_tree().process_frame
+		await until(func(): return Game.ship_lv == 2)
+		var p = world.player
+		p._board()
+		Game.ship_pos = Vector3(700.0, 80.0, -114.0)
+		Game.ship_yaw = -PI * 0.5
+		p.held = true
+		world.hud.help.visible = false
+		var mz: float = Game.carried
+		Input.action_press("fwd")
+		await secs(3.0)
+		Input.action_release("fwd")
+		p.held = false
+		ok("비행선 붐으로 닦은 값이 내 통에 남는다 (%.0f m²)" % (Game.carried - mz), Game.carried - mz > 40.0)
+		await secs(0.6)
+		p._leave_ship()
+		ok("뛰어내리면 제트팩", p.jet)
+		await secs(0.3)
+		p.place(Vector3(300.0, 0.1, -103.0))
 		await until(func(): return Game.has_wave)
 		world.crew.launch(320.0, 0.0, -1, 1.0, true)
 		Game.set_flag(Vector3(400.0, 20.0, 1.0))
 	else:
+		ok("동료의 비행선이 보인다", await until(func(): return Net.avatars.values().any(func(a): return a.rig.s.mode == 5 and a.ship["boom"].visible and a.ship["node"].position.z < -100.0), 40.0))
 		ok("동료의 물결포가 보인다", await until(func(): return world.crew.waves.size() > 0, 40.0))
 	ok("포탑이 보인다", await until(func(): return world.crew.guns.size() == 1, 40.0))
 	ok("로봇이 보인다", await until(func(): return world.crew.units.size() == 10 and world.crew.units[0]["p"].distance_to(Vector3(400, 20, 0)) < 90.0, 40.0))

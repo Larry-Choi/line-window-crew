@@ -13,7 +13,7 @@ const SUIT_NAMES := ["파랑", "주황", "초록", "보라"]
 
 # 한 사람의 자세. 네트워크로 오가는 것도 이 값들이다
 class S:
-	var mode := 0             # player.Mode: 0 지상, 1 곤돌라, 2 벽, 3 실내, 4 카트
+	var mode := 0             # player.Mode: 0 지상, 1 곤돌라, 2 벽, 3 실내, 4 카트, 5 비행선
 	var pos := Vector3.ZERO   # 발 위치
 	var yaw := 0.0
 	var pitch := 0.0
@@ -41,12 +41,19 @@ class S:
 	var hat := 0
 	var kegs := 0             # 카트에 실은 케그
 	var drunk := 0
+	var jet := false          # 제트팩으로 떠 있다
+	var thrust := 0.0         # 분사 세기
+	var pack := false         # 제트팩을 메고 있다
+	var ship := Vector3.ZERO  # 비행선 선실 바닥
+	var ship_yaw := 0.0
 	func feet() -> Vector3:
 		match mode:
 			1:
 				return Vector3(gond.x, gond.y, side * (FZ + 1.0))
 			2:
 				return Vector3(wall.x, wall.y, side * FZ)
+			5:
+				return ship
 		return pos
 
 var world: Node
@@ -61,6 +68,8 @@ var tool_pole: MeshInstance3D
 var tool_head: Node3D
 var _tool_key := ""
 var glider: Node3D
+var pack: Node3D
+var _flames: Array = []
 var spray: GPUParticles3D
 var puffs: GPUParticles3D
 var stream: GPUParticles3D
@@ -97,6 +106,10 @@ func _ready() -> void:
 	glider = world.lk.glider()
 	glider.visible = false
 	add_child(glider)
+	pack = world.lk.jetpack()
+	pack.visible = false
+	add_child(pack)
+	_flames = [pack.get_node("F0"), pack.get_node("F1")]
 	spray = world.make_spray()
 	add_child(spray)
 	puffs = world.make_puffs()
@@ -170,6 +183,9 @@ static func eye(q: S) -> Transform3D:
 		4:
 			b = Basis(Vector3.UP, q.cart_yaw + q.look) * Basis(Vector3.RIGHT, q.pitch)
 			o = Vector3(q.cart.x, 0.0, q.cart.y) + Basis(Vector3.UP, q.cart_yaw) * Vector3(0.0, 1.52, 0.12)
+		5:
+			b = Basis(Vector3.UP, q.ship_yaw + q.look) * Basis(Vector3.RIGHT, q.pitch)
+			o = q.ship + Basis(Vector3.UP, q.ship_yaw) * Vector3(0.0, EYE + 0.03, -1.10)
 		_:
 			b = Basis(Vector3.UP, q.yaw) * Basis(Vector3.RIGHT, q.pitch)
 			o = q.pos + Vector3.UP * EYE + Vector3(-sin(q.yaw), 0.0, -cos(q.yaw)) * EYE_F
@@ -192,18 +208,21 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		4:
 			var cb := Basis(Vector3.UP, s.cart_yaw)
 			_pose(cb * Basis(Vector3.UP, PI), Vector3(s.cart.x, 0.0, s.cart.y) + cb * Vector3(0, 0.36, 0.20))
+		5:
+			var hb := Basis(Vector3.UP, s.ship_yaw)
+			_pose(hb * Basis(Vector3.UP, PI), s.ship + hb * Vector3(0, 0.03, -1.07))
 		_:
 			_pose(Basis(Vector3.UP, s.yaw + PI), s.pos)
 	if s.mode == 4:
 		_play("Sitting")
 	elif s.wave:
 		_play("Wave")
-	elif s.move > 0.1 and not s.gliding and s.mode != 1:
+	elif s.move > 0.1 and not s.gliding and s.mode in [0, 2, 3]:
 		_play("Running" if s.move > 6.0 else "Walking", s.move / (7.0 if s.move > 6.0 else 3.4))
 	else:
 		_play("Idle", 1.6 if s.wiping else 1.0)
 	ik.head_pitch = s.pitch * 0.75
-	ik.head_yaw = clampf(s.look, -1.2, 1.2) if s.mode == 4 else 0.0
+	ik.head_yaw = clampf(s.look, -1.2, 1.2) if s.mode in [4, 5] else 0.0
 	ik.twist = move_toward(ik.twist, 0.42 if s.mode in [0, 1, 2] and not s.gliding and not s.wave else 0.0, dt * 3.0)
 	ik.lean = move_toward(ik.lean, 0.10 if s.touch else 0.0, dt)
 	lamp.global_transform = Transform3D(cx.basis, cx.origin + cx.basis.y * 0.12)
@@ -221,16 +240,24 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		(spray.process_material as ParticleProcessMaterial).emission_sphere_radius = r * 0.8
 		(puffs.process_material as ParticleProcessMaterial).emission_box_extents = Vector3(r * 0.7, r * 0.7, 0.05)
 	var holding: bool = s.mode in [0, 1, 2] and not s.gliding and not s.unloading and not s.wave
-	var fx: bool = s.wiping and s.mode != 4
+	var fx: bool = s.wiping and s.mode < 4
 	spray.emitting = fx
-	puffs.emitting = fx or (s.mode == 4 and s.wiping)
+	puffs.emitting = fx or (s.mode in [4, 5] and s.wiping)
 	stream.emitting = s.unloading
 	tool_root.visible = holding
 	glider.visible = s.gliding
+	pack.visible = s.pack and s.mode < 4
+	if pack.visible:   # 등에 멘다. 몸 모델은 앞이 +Z
+		pack.global_transform = body.global_transform.orthonormalized() * Transform3D(Basis.IDENTITY, Vector3(0, 1.10, -0.27))
+		for i in 2:
+			_flames[i].visible = s.jet and s.thrust > 0.05
+			_flames[i].scale = Vector3(1.0, s.thrust * randf_range(0.8, 1.25), 1.0)
 	var gr: Dictionary = ik.grips["R"]
 	var gl: Dictionary = ik.grips["L"]
 	var want := 1.0
-	if s.mode == 4:
+	if s.mode in [4, 5]:
+		if s.unloading and s.mode == 5:   # 비행선 바닥에서 트럭으로 호스를 내린다
+			_pour(s.ship + Vector3(0, -0.6, 0), world.truck.global_transform * Vector3(0.0, 2.35, -3.5))
 		if wheel:
 			gr["at"] = wheel.global_transform * Vector3(0.18, 0.0, 0.0)
 			gl["at"] = wheel.global_transform * Vector3(-0.18, 0.0, 0.0)
@@ -250,12 +277,7 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		gr["along"] = aim
 		gl["at"] = hr0 + aim * 0.20 - cx.basis.x * 0.08
 		gl["along"] = aim
-		stream.global_position = hr0 + aim * 0.42
-		var pm: ParticleProcessMaterial = stream.process_material
-		var d: float = tank.distance_to(stream.global_position)
-		pm.direction = aim + Vector3(0, 0.18, 0)
-		pm.initial_velocity_min = d / 0.45
-		pm.initial_velocity_max = d / 0.45 * 1.08
+		_pour(hr0 + aim * 0.42, tank)
 	elif holding and s.mode != 3:
 		_hold(dt, cx, r, gr, gl)
 	else:
@@ -266,6 +288,14 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 	_w = move_toward(_w, want, dt * 7.0)
 	gr["w"] = _w
 	gl["w"] = _w
+
+func _pour(from: Vector3, tank: Vector3) -> void:   # 모래 줄기
+	stream.global_position = from
+	var pm: ParticleProcessMaterial = stream.process_material
+	var d: float = tank.distance_to(from)
+	pm.direction = (tank - from).normalized() + Vector3(0, 0.18, 0)
+	pm.initial_velocity_min = d / 0.45
+	pm.initial_velocity_max = d / 0.45 * 1.08
 
 func _hold(dt: float, cx: Transform3D, r: float, gr: Dictionary, gl: Dictionary) -> void:
 	var sway := Vector3(cos(s.bob * 0.5) * 0.012, sin(s.bob) * 0.010, 0.0)

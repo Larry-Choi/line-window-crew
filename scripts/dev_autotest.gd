@@ -56,7 +56,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--only="):
 			only = a.trim_prefix("--only=").split(",")
-	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone", "c_west", "c_street", "c_walk", "c_night", "c_pub", "c_hats", "c_stall", "c_train", "gate", "gate2", "c_stand", "hat", "hat2", "hat3", "hat4", "c_far", "s_pub", "s_hats", "s_train", "s_steam", "s_room", "g_cart", "g_cart2", "station_v", "map", "pubmates"]:
+	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone", "c_west", "c_street", "c_walk", "c_night", "c_pub", "c_hats", "c_stall", "c_train", "gate", "gate2", "c_stand", "hat", "hat2", "hat3", "hat4", "c_far", "s_pub", "s_hats", "s_train", "s_steam", "s_room", "g_cart", "g_cart2", "station_v", "map", "pubmates", "hangar", "s_hangar", "sky", "sky2", "ship_v", "ship_b", "ship_out", "jet", "stand_e", "roof", "c_noon", "c_eve"]:
 		if only.is_empty() or only.has(n):
 			scenes.append(n)
 	print("renderer: ", RenderingServer.get_current_rendering_method())
@@ -90,7 +90,7 @@ func _soak() -> void:
 	Game.settle(1.0)
 	# 상점: 모든 줄을 끝까지 산다
 	Game.hand_cleaned = 5000.0
-	for id in ["tools", "garage", "office", "glass", "robots", "ctrl", "matrix", "boots"]:
+	for id in ["tools", "garage", "office", "glass", "robots", "hangar", "ctrl", "matrix", "boots"]:
 		Game.money = 1.0e15
 		Game.medals = 999
 		world.hud.open_shop(id, id)
@@ -107,7 +107,7 @@ func _soak() -> void:
 				break
 		_ok("상점 %s: %d번 구매" % [id, n], n > 0)
 		world.hud.close_shop()
-	_ok("전부 해금", Game.tool == 5 and Game.has_gondola and Game.cable == 4 and Game.winch == 3 and Game.cart_lv == 4 and Game.has_caps and Game.has_glide and Game.has_boots and Game.has_wave and Game.turret_n == Game.TURRET_MAX and Game.press == Game.PRESS_MAX and Game.furn == Game.FURN_MAX and Game.kiln and Game.perks["pay"] == 5 and Game.auto_settle())
+	_ok("전부 해금", Game.tool == 5 and Game.has_gondola and Game.cable == 4 and Game.winch == 3 and Game.cart_lv == 4 and Game.has_caps and Game.has_glide and Game.has_boots and Game.has_wave and Game.turret_n == Game.TURRET_MAX and Game.press == Game.PRESS_MAX and Game.furn == Game.FURN_MAX and Game.kiln and Game.perks["pay"] == 5 and Game.auto_settle() and Game.jet_lv == Game.JET.size() and Game.ship_lv == Game.SHIP.size())
 	Game.robots = [0, 0, 0, 0, 0, 0, 0]
 	Game.mx["c"] = 0.0
 	await _new_stuff()
@@ -270,6 +270,7 @@ func _new_stuff() -> void:
 	_ok("건물은 뚫지 못한다 (z=%.1f)" % Game.cart_pos.y, Game.cart_pos.y > 20.0 and Game.cart_pos.y < 26.0)
 	p.cart_v = 0.0
 	await _city()
+	await _flight()
 	p.cart_v = 0.0
 	# 작업조: 종류마다 200초를 돌려 이름값만큼 진짜 면적이 닦이는지 본다
 	set_process(false)
@@ -336,6 +337,185 @@ func _new_stuff() -> void:
 	cr.set_process(true)
 	p._set_mode(0)
 	p.side = 1
+
+func _hold(keys: Array, sec: float, f := Callable()) -> void:   # 키를 누른 채 게임 시간으로 sec초(또는 f가 참이 될 때까지)
+	for k in keys:
+		Input.action_press(k)
+	var t := 0.0
+	while t < sec and not (f.is_valid() and f.call()):
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 0.1)
+	for k in keys:
+		Input.action_release(k)
+
+func _tap(k: String) -> void:
+	Input.action_press(k)
+	await _frames(1)
+	Input.action_release(k)
+	await _frames(1)
+
+# 휴게소, 제트팩, 비행선
+func _flight() -> void:
+	var p = world.player
+	var sv := [Game.mx["c"], Game.tool, Game.hand_cleaned]
+	Game.mx["c"] = 0.0
+	Game.tool = 3
+	Game.hand_cleaned = 5000.0
+	Game.drunk = 0
+	Game.money = 1.0e6
+	p._set_mode(0)
+	stand(Game.gate_x(0) + 60.0, 121.5, PI, 0.0)
+	await _frames(45)
+	var pr0: String = p.prompt
+	p._interact()
+	_ok("걸어서 휴게소에 E를 누르면 열린다 (%d줄, 안내: %s)" % [world.hud._items().size(), pr0], world.hud.shop_id == "stand" and world.hud._items().size() == 4 and pr0.contains("휴게소"))
+	world.hud._press(1)
+	_ok("휴게소에서 캔맥주를 마신다", Game.drunk == 1)
+	Game.drunk = 0
+	Game.keg_n = 3
+	Game.keg_v = 330.0
+	Game.cart_pos = Vector2(Game.gate_x(0) + 66.0, 113.0)
+	var m0 := Game.money
+	world.hud._press(0)
+	_ok("카트가 옆에 있으면 걸어서도 케그를 판다 (+%.0f)" % (Game.money - m0), Game.keg_n == 0 and Game.money > m0 + 200.0)
+	world.hud.close_all()
+	# 주민
+	Game.tod = 13.0
+	var noon: float = world.city.crowd()
+	Game.tod = 20.0
+	_ok("주민은 한낮에 줄고 저녁에 는다 (%.2f → %.2f)" % [noon, world.city.crowd()], noon < 0.35 and world.city.crowd() > 0.9)
+	Game.tod = 12.0
+	# 제트팩
+	Game.jet_lv = 0
+	Game.has_glide = false
+	stand(600.0, 106.0, 0.0, 0.0)
+	await _hold([], 0.3)
+	await _tap("jump")
+	await _hold([], 0.1)
+	await _tap("jump")
+	_ok("제트팩이 없으면 두 번 눌러도 못 뜬다", not p.jet)
+	Game.has_glide = true
+	Game.jet_lv = 1
+	Game.fuel = 1.0
+	await _hold([], 1.0)
+	await _tap("jump")
+	await _hold([], 0.15)
+	await _tap("jump")
+	_ok("공중에서 Space를 다시 누르면 제트팩이 켜진다", p.jet)
+	await _hold(["jump"], 4.0)
+	var y1: float = p.global_position.y
+	_ok("Space로 오른다 (%.0f m, 연료 %.2f)" % [y1, Game.fuel], y1 > 30.0 and Game.fuel < 0.9)
+	await _hold([], 1.0)
+	_ok("놓으면 제자리에 떠 있다 (%.1f m)" % (p.global_position.y - y1), absf(p.global_position.y - y1) < 3.5)
+	await _hold(["fwd"], 3.0)
+	_ok("벽을 뚫지 못한다 (z=%.1f)" % p.global_position.z, p.global_position.z >= 100.3 and p.global_position.z < 101.5)
+	var c0: float = Game.carried
+	p.global_position.z = 103.5
+	var at: Vector3 = p.global_position
+	world.clean_swath(at.x - 3.0, at.y + 1.0, at.x + 3.0, at.y + 1.0, 1.0)
+	_ok("높은 유리가 닦인다", Game.carried > c0 + 4.0)
+	Game.has_boots = true
+	p._toggle_boots()
+	_ok("떠 있는 높이에서 바로 벽에 붙는다 (%.0f m)" % p.wall_pos.y, p.mode == 2 and p.wall_pos.y > 25.0)
+	await _hold([], 4.2)
+	_ok("발을 디디면 연료가 찬다", Game.fuel > 0.99)
+	p._leap()
+	_ok("벽에서 뛰면 제트팩이 켜진다", p.jet and p.mode == 0)
+	Game.fuel = 0.02
+	await _hold(["jump"], 1.2)
+	_ok("연료가 떨어지면 날개로 바뀐다", not p.jet and p.gliding)
+	# 창문
+	Game.fuel = 1.0
+	p._set_mode(0)
+	p.global_position = Vector3(55.0, 23.0, 103.0)
+	p._force_air = true
+	p.jet = true
+	await _frames(2)
+	p._interact()
+	_ok("떠서 열린 창문으로 들어간다", p.mode == 3 and p.room_id == "matrix")
+	p.global_position = world.rooms["matrix"]["exit"]
+	p._interact()
+	await _frames(3)
+	_ok("나오면 창밖에 떠 있다 (%.0f m)" % p.global_position.y, p.mode == 0 and p.jet and p.global_position.y > 18.0 and p.global_position.z > 100.4)
+	# 도시 안 비행
+	stand(300.0, 17.0, 0.0, 0.0)
+	p.global_position.y = 6.0
+	p._force_air = true
+	p.jet = true
+	Game.fuel = 1.0
+	Game.jet_lv = 4
+	await _hold(["jump", "fwd"], 7.0)
+	_ok("도시 안에서는 건물 높이 아래로만 난다 (%.0f m, z=%.1f)" % [p.global_position.y, p.global_position.z], p.global_position.y <= 45.1 and absf(p.global_position.z) < 26.0)
+	p.jet = false
+	# 비행선: 부르기, 타기, 벽, 지붕 넘기, 붐, 정산, 뛰어내리기
+	Game.ship_lv = 1
+	stand(700.0, 112.0, 0.0, 0.0)
+	await _frames(3)
+	p._call_ship()
+	await _hold([], 25.0, func(): return world.ship_call == null)
+	await _frames(2)
+	_ok("K로 부르면 내 옆에 내려온다 (%.1f m)" % p.feet().distance_to(Game.ship_pos), world.ship_call == null and p.prompt == "E: 비행선 타기")
+	p._interact()
+	_ok("E로 탄다", p.mode == 5)
+	await _hold(["jump"], 3.0)
+	_ok("Space로 떠오른다 (%.0f m)" % Game.ship_pos.y, Game.ship_pos.y > 12.0)
+	Game.ship_yaw = 0.0
+	await _hold(["fwd"], 6.0)
+	_ok("벽에 막힌다 (z=%.1f)" % Game.ship_pos.z, absf(Game.ship_pos.z - 106.5) < 0.1)
+	Game.ship_pos.y = 504.5
+	await _hold(["fwd"], 16.0, func(): return Game.ship_pos.z < -115.0)
+	_ok("지붕을 넘어 북벽으로 간다 (z=%.0f)" % Game.ship_pos.z, Game.ship_pos.z < -110.0 and p.side == -1)
+	await _hold(["run"], 5.0)
+	_ok("북벽 쪽으로 내려간다 (%.0f m)" % Game.ship_pos.y, Game.ship_pos.y < 480.0)
+	Game.ship_lv = 2
+	Game.carried = 0.0
+	Game.carried_v = 0.0
+	Game.ship_pos = Vector3(900.0, 100.0, -112.0)
+	Game.ship_yaw = -PI * 0.5
+	p.ship_v = 0.0
+	p.ship_vy = 0.0
+	world.hud.help.visible = false
+	Game.cursor_mode = true
+	p.held = true
+	var a0 := Game.area_done()
+	await _hold(["fwd"], 6.0)
+	var got: float = Game.area_done() - a0
+	p.held = false
+	var sp1: float = world.sector_progress(930.0, 101.0, -1)
+	_ok("세척 붐: 6초에 %.0f m², 통 %.1f m², 섹터 %.2f" % [got, Game.carried - got, sp1], got > 350.0 and absf(Game.carried - got) < 1.0 and sp1 > 0.3)
+	Game.truck_side = -1
+	Game.truck_x = 900.0
+	world.truck.position = Vector3(900.0, 0.0, -112.0)
+	Game.ship_pos = Vector3(903.0, 14.0, -114.0)
+	p.ship_v = 0.0
+	await _frames(3)
+	m0 = Game.money
+	p._interact()
+	await _hold([], 5.0, func(): return not p.unloading)
+	_ok("비행선에서 호스로 정산한다 (+%.0f)" % (Game.money - m0), Game.carried == 0.0 and Game.money > m0)
+	Game.ship_pos.y = 60.0
+	Game.fuel = 1.0
+	p._interact()
+	_ok("높은 데서 E를 누르면 제트팩으로 뛰어내린다", p.mode == 0 and p.jet)
+	await _frames(3)
+	p.jet = false
+	p._set_mode(0)
+	var d1: Dictionary = JSON.parse_string(JSON.stringify(Game.state_dict()))
+	var sp: Vector3 = Game.ship_pos
+	Game.jet_lv = 0
+	Game.ship_lv = 0
+	Game.ship_pos = Vector3.ZERO
+	Game.apply_state(d1)
+	_ok("제트팩과 비행선이 저장된다", Game.jet_lv == 4 and Game.ship_lv == 2 and Game.ship_pos.distance_to(sp) < 0.1)
+	Game.truck_side = 1
+	Game.truck_x = 12.0
+	world.rebuild()
+	Game.mx["c"] = sv[0]
+	Game.tool = sv[1]
+	Game.hand_cleaned = sv[2]
+	Game.carried = 0.0
+	Game.carried_v = 0.0
+	stand(20.0, 104.0, 0.0, 0.0)
 
 # 도시: 상점, 취기, 케그 납품, 모자, 고속철
 func _city() -> void:
@@ -1113,3 +1293,122 @@ func _map() -> void:
 func _c_far() -> void:
 	_city_base(16.0)
 	stand(120180.0, 17.0, -1.45, 0.14)
+
+# ── 하늘 ──
+func _air_base(t: float) -> void:
+	_city_base(t)
+	Net.active = false
+	for id in Net.avatars.keys():
+		Net._drop_avatar(id)
+	Net.peers.clear()
+	Game.hand_cleaned = 5000.0
+	Game.tool = 4
+	Game.has_gondola = true
+	Game.cable = 3
+	Game.jet_lv = 2
+	Game.fuel = 0.8
+	Game.ship_lv = 2
+	Game.ship_pos = Game.SHIP_HOME
+	world.ship_call = null
+
+func _hangar() -> void:
+	_air_base(9.0)
+	Game.ship_lv = 0
+	stand(336.0, 108.0, PI - 0.05, 0.12)
+
+func _s_hangar() -> void:
+	Game.money = 5.0e6
+	Game.ship_lv = 1
+	stand(350.0, 118.5, PI, 0.1)
+	world.hud.open_shop("hangar", "비행 격납고")
+
+func _sky() -> void:
+	_air_base(7.6)
+	stand(120.0, 150.0, PI + 0.3, 0.22)
+
+func _sky2() -> void:
+	_air_base(17.6)
+	stand(200.0, 104.0, -0.9, 0.2)
+	for i in 10:
+		world.clean_swath(198.0, 0.4 + i * 0.4, 216.0, 0.4 + i * 0.4, 0.8)
+
+func _ship_v() -> void:   # 비행선 안에서
+	_air_base(15.0)
+	var p = world.player
+	p._board()
+	p._blend = 0.0
+	Game.ship_pos = Vector3(420.0, 60.0, 118.0)
+	Game.ship_yaw = -PI * 0.5
+	p.look = 0.0
+	p.pitch = -0.05
+
+func _ship_b() -> void:   # 붐으로 닦는 중(고개를 벽 쪽으로)
+	var p = world.player
+	p.look = 0.75
+	p.pitch = 0.0
+	p.held = true
+	p.ship_v = 14.0
+	Input.action_press("fwd")
+
+func _ship_out() -> void:   # 밖에서 본 비행선(동료)
+	Input.action_release("fwd")
+	world.player.held = false
+	_air_base(16.0)
+	stand(420.0, 170.0, 0.25, 0.32)
+	_mate(2, "민수", 1, func(q):
+		q.mode = 5
+		q.pos = Vector3(400.0, 22.0, 118.0)
+		q.ship = q.pos
+		q.ship_yaw = -PI * 0.5
+		q.rolling = true
+		q.wiping = true
+		q.cart = Vector2(700.0, 113.0)
+		q.gond = Vector2(700.0, 0.0))
+	_mate(3, "지은", 2, func(q):
+		q.pos = Vector3(426.0, 11.0, 150.0)
+		q.yaw = 0.6
+		q.jet = true
+		q.thrust = 1.0
+		q.tool = 2
+		q.r = 0.9
+		q.ship = Vector3(440.0, 0.6, 126.0)
+		q.ship_yaw = PI * 0.5
+		q.cart = Vector2(700.0, 113.0)
+		q.gond = Vector2(700.0, 0.0))
+
+func _jet() -> void:   # 제트팩으로 떠서 닦기
+	_air_base(14.0)
+	stand(600.0, 104.2, 0.0, 0.0)
+	var p = world.player
+	p.global_position.y = 30.0
+	p._force_air = true
+	p.jet = true
+	for i in 6:
+		world.clean_swath(594.0, 28.0 + i, 606.0, 28.0 + i, 1.0)
+
+func _stand_e() -> void:
+	_air_base(19.6)
+	world.player.jet = false
+	Game.money = 900.0
+	stand(295.0, 120.4, PI, 0.02)
+	world.city._place_stands(world.player.feet())
+	world.player._interact()
+
+func _roof() -> void:
+	_air_base(12.0)
+	var p = world.player
+	p._board()
+	p._blend = 0.0
+	Game.ship_pos = Vector3(420.0, 515.0, 40.0)
+	Game.ship_yaw = -1.1
+	p.look = 0.0
+	p.pitch = -0.35
+
+func _c_noon() -> void:
+	_city_base(13.0)
+	world.player._set_mode(0)
+	stand(118.0, 17.0, -1.45, 0.12)
+
+func _c_eve() -> void:
+	_city_base(20.0)
+	stand(118.0, 17.0, -1.45, 0.12)
