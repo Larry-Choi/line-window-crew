@@ -7,6 +7,7 @@
 *.bin binary
 *.wav binary
 *.ogg binary
+*.mp3 binary
 *.otf binary
 *.dll binary
 *.so binary

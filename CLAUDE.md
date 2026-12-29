@@ -25,6 +25,7 @@
 - 초반은 빡세게, 해금되면 급격히 빨라지게. 후반은 초대형 장비로 크게 닦는다. 값을 바꾸면 `tools/balance.py`의 표도 맞추고 돌려 본다(쉬지 않고 약 110분).
 - 작은 지도는 없다. Tab은 큰 구역 지도다. 먼 이동은 리얄을 내고 타는 열차.
 - 고양이는 언제나 옳다.
+- 순전히 돈을 버리는 재미도 있어야 한다(기지 서쪽 낭비 광장). 여기 것은 성능에 아무 도움이 안 되어야 하고(soak가 본다), 돈을 따는 도박은 넣지 않는다. 라디오 노래는 사용자가 만들어 넣는다.
 - 원격 데스크톱으로 하는 일이 많다. 커서 방식 입력이 기본이고, 마우스를 가두지 않아도 다 되어야 한다.
 
 ## 깨지기 쉬운 규칙
@@ -39,15 +40,19 @@
 - 새 `player.Mode`를 넣으면 `net._sane`의 범위, `rig`(자세·눈·손), `avatar`, `hud._team_panel`의 이름 배열, `sfx`의 `foot`도 함께 고친다.
 - 하늘에서 벽을 뚫지 않는 판정은 제트팩이 `player._keep_out`, 비행선이 `Game.ship_fit`.
 - 조각이 많은 고정 모형은 다 만든 뒤 `lk.bake(root, 움직이는 노드들)`로 합친다.
-- 고양이 메시는 `tools/models/cat.py`, 소리는 `tools/sound/audio.py`가 만든다. `audio.py`를 돌리면 옛 소리도 조금 달라지므로 새로 만든 것만 남기고 `git checkout assets/audio`로 되돌린다.
+- 고양이 메시는 `tools/models/cat.py`, 소리는 `tools/sound/audio.py`가 만든다. 라디오 네 곡과 광장 효과음은 `tools/sound/radio.py`. `audio.py`를 돌리면 옛 소리도 조금 달라지므로 새로 만든 것만 남기고 `git checkout assets/audio`로 되돌린다.
 - 개인에게만 생기는 구매(맥주, 음식, 케그, 고속철)는 `do_order` → `_hand_over` → `grant`. 돈은 방장이 치르고 효과는 주문한 사람에게 간다.
 - 연결은 `net._open_room(peer, 스팀인가)`와 `net._dial(peer, …)` 둘로 모인다. 스팀과 직접 연결은 peer만 다르다.
 - `Steam` 이름을 코드에 직접 쓰지 않는다(플러그인이 없는 컴퓨터에서 컴파일이 깨진다). `Engine.get_singleton`으로 부른다.
-- 멀티 규칙이나 통신 형식을 바꾸면 `net.gd`의 `VER`를 올린다(지금 7).
+- 멀티 규칙이나 통신 형식을 바꾸면 `net.gd`의 `VER`를 올린다(지금 8).
 - 초대형 장비는 발사(`Game.fired`)만 알리고, 모두가 같은 열 순서로 `Game.wash_col`을 되풀이한다. 돈은 방장만 센다.
 - **장면**(`cine.gd`): 연출 중에는 `player.frozen`, 화면은 `cine.cam`, 월드가 따라다닐 자리는 `world.focus()`. 매 프레임 사람 위치를 따라가는 코드를 새로 쓰면 `player.feet()` 대신 `world.focus()`를 쓴다.
 - **안내 글**은 기본 키 이름으로 쓴다("E: 타기", "T로 부르기"). 화면에 낼 때 `Keys.hint()`를 거치거나 `hud.tie(글자, 글)`로 붙이면 바뀐 키와 패드 버튼, 조사까지 맞춰진다. 새 동작은 `Keys.ACTS`에 넣는다.
 - 창을 새로 만들면 `hud._open_panel`로 열고, 단추는 `hud.big_button`으로 만든다(패드 초점 테두리가 따라온다).
+- **낭비 광장**(`plaza.gd`): 돈은 `Game.waste(값)`으로 쓴다(누계와 칭호). 상태는 `Game`에만 두고 `plaza`는 매 프레임 값이 바뀐 것을 보고 다시 짓는다. 자리는 `plaza.SPOTS`, 동작은 `use()/prompt()`, 상점 줄은 `hud._items()`의 "radio", "junk", "fw", "statue".
+- **라디오**(`radio.gd`): `assets/radio/폴더/노래`를 `ResourceLoader.list_directory`로 읽는다. 재생 위치는 유닉스 시각에서 구하므로 따로 맞추지 않는다. 노래 길이와 음원은 다른 스레드에서 읽는다. 배경음악은 `world.radio.loud`만큼 물러난다. 광장 소리는 "Radio" 버스의 3D 소리, 휴대용은 2D.
+- 자리에서 나는 소리는 `world.sfx.play_at(이름, 위치, 높이, 크게 들리는 거리)`. 새 효과음은 `sfx._ready`의 목록에 넣어야 나온다.
+- GDScript 람다는 밖의 값 변수(숫자, AABB, bool)를 바꾸지 못한다. 배열이나 사전에 담는다.
 - 설정 값은 `Game.opt`, 적용은 `world.apply_opts()`.
 - **저장**: 새 항목은 `state_dict`에 넣고 `apply_state`에서 `d.get(이름, 기본값)`으로 읽는다. 이전 저장이 열려야 한다.
 - 새 상태를 만들면 `reset_vars`, 업그레이드라면 `upgrades/apply_upgrades`에도 넣는다.
@@ -57,4 +62,4 @@
 ## 확인하지 못한 것
 - 실제 그래픽카드에서의 프레임(도시 안은 그리기 약 1,900~2,400번, 삼각형 약 180만), 서로 다른 컴퓨터 간 접속, 진짜 스팀 연결.
 - 실제 게임패드(입력을 흉내 낸 점검만 했다). 고양이·도시 상점·물결포까지 넣은 밸런스.
-- 소리와 음악을 사람 귀로 들은 평가.
+- 소리와 음악(라디오 곡 포함)을 사람 귀로 들은 평가.

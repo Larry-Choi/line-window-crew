@@ -1,0 +1,19 @@
+[remap]
+
+importer="oggvorbisstr"
+type="AudioStreamOggVorbis"
+uid="uid://do7l3yyd1v0xa"
+path="res://.godot/imported/모래 위의 서핑.ogg-e941fd47b94afba10018e1548f3adfcc.oggvorbisstr"
+
+[deps]
+
+source_file="res://assets/radio/91.4 모래바람 FM/모래 위의 서핑.ogg"
+dest_files=["res://.godot/imported/모래 위의 서핑.ogg-e941fd47b94afba10018e1548f3adfcc.oggvorbisstr"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

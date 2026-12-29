@@ -57,7 +57,7 @@ func _ready() -> void:
 		if a.begins_with("--only="):
 			only = a.trim_prefix("--only=").split(",")
 	for n in ["coop", "coop2", "menu", "d_dawn", "d_noon", "d_dusk", "d_night", "d_night2", "d_night3", "rig", "rig2", "rig3", "ground", "truck", "hubs", "glass", "shop", "cart", "roller", "cart_out", "gondola", "gondola_down", "room", "boots", "glide", "gold", "storm", "big", "robots", "crew1", "crew2", "crew3", "crew4", "guns", "wave", "north", "north2", "west", "west2", "northg", "northb", "shop2", "shop3", "helpv", "drone", "c_west", "c_street", "c_walk", "c_night", "c_pub", "c_hats", "c_stall", "c_train", "gate", "gate2", "c_stand", "hat", "hat2", "hat3", "hat4", "c_far", "s_pub", "s_hats", "s_train", "s_steam", "s_room", "g_cart", "g_cart2", "station_v", "map", "pubmates", "hangar", "s_hangar", "sky", "sky2", "ship_v", "ship_b", "ship_out", "jet", "stand_e", "roof", "c_noon", "c_eve",
-		"i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "ride1", "ride2", "m_rain", "m_train", "m_sat", "m_tide", "entry", "entry2", "coats", "coats2", "coats3", "home1", "home3", "pal", "ledge", "zmap1", "zmap2", "zmap3", "title", "title2", "settings", "keys", "pause", "bases", "eastend", "s_cat"]:
+		"i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "ride1", "ride2", "m_rain", "m_train", "m_sat", "m_tide", "entry", "entry2", "coats", "coats2", "coats3", "home1", "home3", "pal", "ledge", "zmap1", "zmap2", "zmap3", "title", "title2", "settings", "keys", "pause", "bases", "eastend", "s_cat", "pz1", "pz2", "pz3", "pz4", "pz5", "pz6", "pz7", "pz8", "pz9", "pz10", "s_radio", "s_junk", "s_sound", "pz11"]:
 		if only.is_empty() or only.has(n):
 			scenes.append(n)
 	print("renderer: ", RenderingServer.get_current_rendering_method())
@@ -202,6 +202,7 @@ func _soak() -> void:
 	_ok("이전 판(기지가 서쪽 끝)의 유리가 지금 기지 둘레로 옮겨진다", Game.front_0 == 8500 and Game.front_n == 9 and Game.is_clean(8508 * 50) and not Game.is_clean(8509 * 50) and Game.is_clean(9500 * 50 + 3) and absf(Game.col_x(8500)) < 0.1 and Game.gondola_x == 40.0 and Game.truck_x == -10.0 and Game.turrets[0]["x"] == 120.0)
 	var kn := Game._moved(30000 * 50 + 7)
 	_ok("북벽 섹터: 옛 x %.0f → 지금 x %.0f" % [(34000 - 1 - 30000) * 10.0, Game.col_x(kn / 50)], Game.is_clean(kn) and absf(Game.col_x(kn / 50) - (34000 - 1 - 30000) * 10.0) < 0.1)
+	await _waste()
 	await _late()
 	await _input_test()
 	await _scenes_test()
@@ -1612,6 +1613,268 @@ func _s_cat() -> void:
 	Game.money = 50000.0
 	stand(-9.4, 118.0, PI, 0.0)
 	world.hud.open_shop("cathome", "고양이 쉼터")
+
+# ── 낭비 광장 ──
+func _pz(t: float, lv: int, st: int) -> void:
+	_city_base(t)
+	Game.money = 3.0e6
+	Game.radio_lv = lv
+	Game.ch_n = 4 if lv > 0 else 0
+	Game.radio_ch = 1
+	Game.dancers = 8
+	Game.statue = st
+	Game.wishes = 34
+	Game.wasted = 6.2e6
+	for i in Game.FIGS.size():
+		Game.figs[i] = 1 if i % 6 != 4 else 0
+	world.radio.loud = 1.0
+
+func _pz1() -> void:   # 길에서 본 전경
+	_pz(9.0, 2, 4)
+	stand(-93.0, 108.0, PI, 0.10)
+
+func _pz2() -> void:   # 기지 쪽 문
+	_pz(16.0, 2, 5)
+	stand(-60.0, 119.0, PI * 0.5 + 0.18, 0.10)
+
+func _pz3() -> void:   # 뽑기와 진열장
+	_pz(10.0, 1, 1)
+	stand(-86.4, 121.8, PI - 0.12, 0.10)
+
+func _pz4() -> void:   # 만물상
+	_pz(10.0, 1, 1)
+	stand(-79.0, 121.0, PI, 0.05)
+
+func _pz5() -> void:   # 라디오
+	_pz(17.0, 3, 1)
+	stand(-97.5, 120.6, PI, 0.08)
+
+func _pz6() -> void:   # 분수
+	_pz(11.0, 1, 3)
+	stand(-111.6, 121.4, PI + 0.42, -0.14)
+
+func _pz7() -> void:   # 다 키운 동상
+	_pz(9.5, 3, 12)
+	stand(560.0, 330.0, 1.42, 0.30)
+
+func _pz8() -> void:   # 밤 불꽃놀이
+	_pz(21.5, 2, 6)
+	stand(-90.0, 112.0, PI + 0.25, 0.32)
+	world.plaza.fw.start(1, 7)
+	for i in 70:
+		world.plaza.fw._process(0.1)
+
+func _pz9() -> void:   # 벽에 비친 170 km 불꽃놀이
+	_pz(21.5, 2, 6)
+	stand(-150.0, 104.0, PI + 0.5, 0.42)
+	world.plaza.fw.start(2, 11)
+	for i in 160:
+		world.plaza.fw._process(0.1)
+
+func _pz10() -> void:   # 동료가 라디오를 차고 춤춘다
+	_pz(10.0, 2, 2)
+	var f := func(q):
+		q.pos = Vector3(-95.4, 0.1, 122.4)
+		q.yaw = 0.4
+		q.radio = true
+		q.gond = Vector2(-300, 0)
+		q.cart = Vector2(-300, 120)
+	_mate(2, "소라", 1, f)
+	stand(-96.0, 118.6, PI, -0.05)
+	Net.avatars[2].rig._still = 9.0
+
+func _s_radio() -> void:
+	_pz(10.0, 1, 1)
+	Game.ch_n = 3
+	stand(-97.5, 121.8, PI, 0.05)
+	world.hud.open_shop("radio", "광장 라디오")
+
+func _s_sound() -> void:
+	_pz(10.0, 1, 1)
+	world.hud.open_settings()
+	world.hud.settings.show_tab(1)
+
+func _pz11() -> void:   # 내 허리의 라디오
+	_pz(10.0, 1, 1)
+	Game.my_radio = true
+	stand(-97.5, 118.4, PI, -1.15)
+
+func _s_junk() -> void:
+	_pz(10.0, 1, 1)
+	stand(-79.0, 121.8, PI, 0.05)
+	world.hud.open_shop("junk", "만물상")
+
+func _waste() -> void:
+	var p = world.player
+	var pz = world.plaza
+	var rd = world.radio
+	Game.reset_vars()
+	Game.idle = false
+	Game.tod = 12.0
+	world.rebuild()
+	p._set_mode(0)
+	Game.money = 1.0e9
+	Game.my_radio = false
+	Game.my_ch = 0
+	var ok_ := true
+	for q in pz.SPOTS:
+		stand(q[1].x, q[1].z - (1.6 if q[0] == "wish" else 0.4), PI, 0.0)
+		if q[0] == "wish":
+			p.global_position.z = q[1].z - 3.4
+		var at: Vector3 = p.global_position
+		await _frames(6)
+		if pz.near() != q[0] or not p.prompt.contains("E:") or Vector2(at.x - p.global_position.x, at.z - p.global_position.z).length() > 0.3:
+			ok_ = false
+			print("SOAK 실패 자리: ", q[0], " ", pz.near(), " ", p.prompt, " ", at, p.global_position)
+	_ok("낭비 광장의 여섯 자리에 서면 안내가 뜬다", ok_)
+	stand(-97.5, 123.2, PI, 0.0)
+	await _frames(3)
+	p._interact()
+	_ok("라디오가 없으면 창에서 산다", world.hud.shop_id == "radio" and Game.radio_lv == 0 and rd.now() == "")
+	world.hud._press(0)
+	_ok("고물 라디오를 사면 첫 방송이 나온다 (%s)" % rd.st[0]["name"], Game.radio_lv == 1 and Game.ch_n == 1 and rd.st.size() >= 4)
+	var t0 := Time.get_ticks_msec()
+	while not (rd.tower["p"].playing or rd.tower["i"] == -2) and Time.get_ticks_msec() - t0 < 8000:
+		await _frames(2)
+	rd.tower["skip"] = 0.0
+	if rd.tower["i"] == -2:   # 하필 노래 사이면 앞으로 돌린다
+		rd.tower["skip"] = rd.GAP + 1.0
+	await _frames(90)
+	await get_tree().create_timer(1.2).timeout
+	_ok("소리가 난다: %s (크기 %.2f)" % [rd.now(), rd.beat], rd.tower["p"].playing and rd.beat > 0.01 and rd.now().contains("♪"))
+	_ok("라디오가 나오면 배경음악이 물러난다 (%.1f dB)" % AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music")), AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music")) < -20.0)
+	var f0: String = rd.tower["file"]
+	Game.order("station")
+	Game.order("station")
+	Game.order("station")
+	Game.order("station")
+	_ok("주파수 %d개를 모두 연다" % Game.ch_n, Game.ch_n == rd.st.size() and Game.radio_ch == rd.st.size() - 1)
+	await _frames(20)
+	_ok("돌리면 다른 노래가 나온다", rd.tower["file"] != f0)
+	# 휴대용과 내 노래
+	DirAccess.make_dir_recursive_absolute(rd.MINE)
+	var mine: String = rd.MINE + "/07 - 점검용 노래.ogg"
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(rd.st[0]["files"][0]), ProjectSettings.globalize_path(mine))
+	rd.toggle()
+	_ok("휴대용 라디오를 켠다", Game.my_radio and rd.my_list().size() == rd.st.size() + 1)
+	var seen: Array = []
+	for i in rd.my_list().size():
+		await _frames(4)
+		seen.append(rd._cur(rd.me)["name"])
+		rd.next_ch()
+	_ok("I로 모든 방송과 내 노래를 돈다 (%s)" % ", ".join(seen), seen.size() == rd.st.size() + 1 and seen.has("내 노래") and Game.my_ch == 0)
+	Game.my_ch = rd.st.size()
+	t0 = Time.get_ticks_msec()
+	while not rd.me["p"].playing and rd.me["i"] != -2 and Time.get_ticks_msec() - t0 < 8000:
+		await _frames(2)
+	_ok("내 노래 파일이 재생되고 제목은 번호를 뗀다 (%s)" % rd.title(rd.me["file"]), rd.me["file"] == mine and rd.title(mine) == "점검용 노래" and rd._len[mine] > 30.0)
+	_ok("휴대용을 켜면 광장 소리는 안 들린다", rd.tower["p"].volume_db < -60.0)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(mine))
+	var w0: Dictionary = rd._where(rd.tower, rd._cur(rd.tower))
+	rd.tower["skip"] += w0["len"] - w0["pos"] + 1.0
+	await _frames(4)
+	_ok("노래 사이에는 진행자가 말한다 (%s)" % rd.tower["now"], str(rd.tower["now"]).begins_with("DJ:") and not rd.tower["p"].playing)
+	rd.tower["skip"] = 0.0
+	rd.toggle()
+	Game.order("radio")
+	Game.order("radio")
+	Game.order("radio")
+	await _frames(4)
+	_ok("금박 스피커까지 올린다", Game.radio_lv == 3 and pz._cones.size() == 8 and pz._bars.size() == 12)
+	# 만물상
+	world.hud.close_all()
+	stand(-79.0, 122.6, PI, 0.0)
+	await _frames(3)
+	p._interact()
+	_ok("만물상이 열린다", world.hud.shop_id == "junk" and world.hud._rows.size() == 1 + Game.HORNS.size() + 1)
+	for i in range(1, Game.HORNS.size()):
+		world.hud._press(1 + i)
+	_ok("경적을 모두 사고 마지막 것이 달린다", Game.horns == (1 << Game.HORNS.size()) - 1 and Game.horn == Game.HORNS.size() - 1)
+	world.hud._press(1)
+	_ok("다른 경적으로 바꿔 단다", Game.horn == 0)
+	for i in 9:
+		world.hud._press(1 + Game.HORNS.size())
+	await _frames(3)
+	_ok("바람 인형 여덟이 춤춘다", Game.dancers == 8 and pz._dance.size() == 8)
+	world.hud.close_all()
+	Game.horn = 3
+	pz.honk()
+	_ok("경적을 연달아 못 누른다", pz._honk_t > 0.3)
+	# 뽑기: 다 모을 때까지
+	Game.money = 1.0e15
+	stand(-87.5, 123.2, PI, 0.0)
+	await _frames(3)
+	var n0 := 0
+	while Game.fig_kinds() < Game.FIGS.size() and n0 < 900:
+		pz._prize_t = 0.0
+		p._interact()
+		n0 += 1
+		if n0 % 20 == 0:
+			await _frames(1)
+	await _frames(3)
+	_ok("모형 %d종을 %d번 만에 다 모은다" % [Game.fig_kinds(), n0], Game.fig_kinds() == Game.FIGS.size() and Game.figs.reduce(func(a, b): return a + b, 0) == Game.pulls)
+	ok_ = true
+	for i in pz._figs.size():   # 칸 밖으로 나온 모형이 없는가
+		var hb := AABB()
+		for m in pz._figs[i].find_children("*", "MeshInstance3D", true, false):
+			if m.mesh and i != 18:
+				var b: AABB = pz._figs[i].global_transform.affine_inverse() * m.global_transform * m.mesh.get_aabb()
+				hb = b if hb.size == Vector3.ZERO else hb.merge(b)
+		if hb.size.y > 0.80 or hb.size.x > 1.35 or hb.position.y < -0.08:
+			ok_ = false
+			print("SOAK 실패 모형 크기: ", Game.FIGS[i][0], " ", hb)
+	_ok("모형이 모두 칸 안에 들어간다", ok_)
+	# 동상, 불꽃놀이, 분수
+	Game.money = 1.0e12
+	for i in 13:
+		Game.order("statue")
+	await _frames(3)
+	_ok("동상을 600 m까지 키운다", Game.statue == Game.STATUE_H.size() and pz._statue and absf(pz._statue.position.z - pz.statue_pos(600.0).z) < 0.1)
+	for i in 3:
+		Game.order("fw", i)
+		var again := Game.money
+		Game.order("fw", i)
+		ok_ = ok_ and Game.money == again and pz.fw._q.size() + pz.fw._live.size() >= int(Game.FW[i][2]) - 1
+		for k in 700:
+			pz.fw._process(0.1)
+			if k % 40 == 0:
+				await _frames(1)
+		ok_ = ok_ and not pz.fw.busy()
+		Game.fw_t = 0.0
+	_ok("불꽃놀이 세 가지가 끝까지 터지고 치워진다", ok_ and pz.fw.get_child_count() == 1)
+	Game.money = 1.0e6
+	stand(-114.0, 122.4, PI, 0.0)
+	await _frames(3)
+	p._interact()
+	_ok("동전 하나는 잔고의 1%", absf(Game.money - 990000.0) < 1.0 and Game.wishes == 1)
+	for i in 29:
+		p._interact()
+	await _frames(40)
+	_ok("서른 번 던지면 금색 오리가 떠오른다", Game.wishes == 30 and pz._duck.visible and pz._coins.get_child_count() == 30)
+	_ok("낭비한 돈이 쌓이고 칭호가 오른다 (%s리얄, %s)" % [Game.fmt(Game.wasted), Game.WASTE_RANK[Game.waste_rank()][1]], Game.wasted > 1.0e8 and Game.waste_rank() >= 5)
+	# 저장
+	var st0 := [Game.radio_lv, Game.ch_n, Game.radio_ch, Game.dancers, Game.statue, Game.horns, Game.figs.duplicate(), Game.pulls, Game.wishes]
+	var ws := Game.wasted
+	var js := JSON.stringify(Game.state_dict())
+	Game.reset_vars()
+	await _frames(3)
+	_ok("새로 시작하면 광장이 빈다", Game.radio_lv == 0 and Game.fig_kinds() == 0 and pz._dance.is_empty() and pz._statue == null and not rd.tower["p"].playing)
+	Game.apply_state(JSON.parse_string(js))
+	await _frames(3)
+	_ok("저장했다 불러오면 그대로다", st0 == [Game.radio_lv, Game.ch_n, Game.radio_ch, Game.dancers, Game.statue, Game.horns, Game.figs, Game.pulls, Game.wishes] and absf(Game.wasted - ws) < 1.0 and pz._dance.size() == 8)
+	var pay := [Game.pay(), Game.cap(), Game.hand_mult(0.0)]
+	Game._no_waste()
+	_ok("성능에는 아무 도움이 안 된다", pay == [Game.pay(), Game.cap(), Game.hand_mult(0.0)])
+	Game.reset_vars()
+	Game.horn = 0
+	Game.my_radio = false
+	Game.save_settings()
+	Game.tod = 12.0
+	Game.money = 1.0e6
+	Game.tool = 3
+	Game.has_gondola = true
+	Game.cart_lv = 4
+	await _frames(2)
 
 # ── 철도, 정기권, 고양이 ──
 func _rail() -> void:

@@ -43,7 +43,7 @@ func _ready() -> void:
 
 func _process(dt: float) -> void:
 	_on = move_toward(_on, 1.0 if Game.music_on and Game.sound_on else 0.0, dt * 1.5)
-	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(maxf(0.0001, _on * Game.vol_music)))
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(maxf(0.0001, _on * Game.vol_music * (1.0 - 0.96 * world.radio.loud))))
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Fx"), linear_to_db(maxf(0.0001, Game.vol_fx)))
 	_p.stream_paused = _on <= 0.0
 	var ph: int = Game.phase()

@@ -868,6 +868,25 @@ func hat(i: int) -> Node3D:
 			ball(g, 0.27, Vector3(0, 0.06, 0), pbr(Color(0.45, 0.04, 0.10), 0.9), Vector3(1.0, 0.62, 1.0))
 	return g
 
+# ── 휴대용 라디오. 앞(-Z)이 스피커 ──
+func hand_radio() -> Node3D:
+	var g := Node3D.new()
+	var r := pbr(Color(0.80, 0.10, 0.06), 0.35)
+	var dk := pbr(INK, 0.5)
+	var al := pbr(STEEL, 0.25, 0.9)
+	box(g, Vector3(0.24, 0.15, 0.07), Vector3.ZERO, r, 0.018)
+	cyl(g, 0.052, 0.012, Vector3(0.055, -0.008, -0.037), dk, Vector3.BACK, -1.0, 20)
+	torus(g, 0.045, 0.057, Vector3(0.055, -0.008, -0.042), al, Vector3.BACK)
+	box(g, Vector3(0.095, 0.034, 0.008), Vector3(-0.055, 0.036, -0.037), pbr(Color(1.0, 0.78, 0.40), 0.4, 0.0, 1.4), 0.003)
+	for x in [-0.082, -0.032]:
+		cyl(g, 0.014, 0.014, Vector3(x, -0.022, -0.040), al, Vector3.BACK, -1.0, 14)
+	for x in [-0.09, 0.09]:
+		rod(g, Vector3(x, 0.07, 0), Vector3(x, 0.115, 0), 0.007, al)
+	rod(g, Vector3(-0.09, 0.115, 0), Vector3(0.09, 0.115, 0), 0.009, dk)
+	rod(g, Vector3(0.10, 0.07, 0.02), Vector3(0.17, 0.36, 0.03), 0.0035, al)
+	bake(g)
+	return g
+
 # ── 케그: 스테인리스 맥주통 ──
 func keg(parent: Node, pos: Vector3, s := 1.0) -> Node3D:
 	var g := Node3D.new()

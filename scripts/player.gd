@@ -242,6 +242,18 @@ func _pad_input(e: InputEventJoypadButton) -> bool:   # RB 조합. 처리했으�
 			_rb_used = true
 			world.hud.help.visible = not world.hud.help.visible
 			return true
+		JOY_BUTTON_DPAD_UP:
+			_rb_used = true
+			world.radio.toggle()
+			return true
+		JOY_BUTTON_DPAD_RIGHT:
+			_rb_used = true
+			world.radio.next_ch()
+			return true
+		JOY_BUTTON_DPAD_LEFT:
+			_rb_used = true
+			world.radio.skip()
+			return true
 	return false
 
 func _jump_hit() -> bool:   # 이번 프레임에 점프를 눌렀는가
@@ -340,6 +352,14 @@ func _unhandled_input(e: InputEvent) -> void:
 		_start_charge()
 	if e.is_action_pressed("accept"):
 		world.events.accept()
+	if e.is_action_pressed("radio"):
+		world.radio.toggle()
+	if e.is_action_pressed("radio_ch"):
+		world.radio.next_ch()
+	if e.is_action_pressed("radio_skip"):
+		world.radio.skip()
+	if e.is_action_pressed("wave") and mode == Mode.CART:
+		world.plaza.honk()
 	if e.is_action_pressed("wave") and mode != Mode.CART:
 		wave = 2.6
 		if Net.active:
@@ -561,6 +581,8 @@ func _interact() -> void:
 			elif not _my_stand().is_empty():
 				world.hud.open_shop("stand", "작업자 휴게소")
 				Game.sound.emit("bell")
+			elif world.plaza.use():
+				pass
 			elif _near_gondola():
 				world.gondola_call = null
 				_set_mode(Mode.GONDOLA)
@@ -1002,6 +1024,8 @@ func _walk(dt: float, mv: Vector2) -> void:
 		prompt = "E: %s에서 열차 타기" % Game.st_name(station_here())
 	elif not _my_stand().is_empty():
 		prompt = "E: 작업자 휴게소"
+	elif world.plaza.near() != "":
+		prompt = world.plaza.prompt()
 	elif _near_gondola():
 		prompt = "E: 곤돌라 타기"
 	elif _near_cart():
@@ -1237,6 +1261,7 @@ func _fill() -> void:
 	q.jet = jet
 	q.thrust = thrust
 	q.pack = Game.jet_lv > 0
+	q.radio = Game.my_radio and Game.radio_lv > 0
 	q.ship = Game.ship_pos
 	q.ship_yaw = Game.ship_yaw
 	q.unloading = unloading

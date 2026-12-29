@@ -49,6 +49,7 @@ var tr: PanelContainer
 var zmap: PanelContainer      # 구역 지도(Tab)
 var here_l: Label             # 지금 있는 구역과 판의 진행도
 var here_b: ProgressBar
+var radio_l: Label            # 들리는 라디오
 var _map_t := 0.0
 var pause_p: PanelContainer   # 일시정지 메뉴
 var settings: PanelContainer  # 설정 창
@@ -205,6 +206,10 @@ func _ready() -> void:
 	here_b.custom_minimum_size.x = 300
 	v2.add_child(here_b)
 	v2.add_child(tie(_lab("", 13, MUTE), "Tab: 구역 지도 · 열차 · 초대형 장비"))
+	radio_l = _lab("", 14, Color(1.0, 0.80, 0.42), true)
+	radio_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	radio_l.custom_minimum_size.x = 300
+	v2.add_child(radio_l)
 	# 그 아래: 의뢰
 	job_box = PanelContainer.new()
 	var jb := _panel(0.90)
@@ -379,6 +384,8 @@ func _draw_compass() -> void:
 			add.call("철도역", Vector3(Game.st_x(ns[0]), 0.0, player.side * (100.0 + world.city.ST_Z)), Color(0.55, 0.85, 1.0))
 		if player.side > 0 and absf(o.x - Game.CAT_HOME_POS.x) < 160.0:
 			add.call("쉼터", Game.CAT_HOME_POS, Color(1.0, 0.72, 0.78))
+		if player.side > 0 and absf(o.x + 97.0) < 260.0:
+			add.call("낭비 광장", Vector3(-97.0, 0.0, 124.0), Color(1.0, 0.76, 0.35))
 	for h in world.hub_nodes:
 		if not player.in_city() and h["data"].get("side", 1) == player.side and Game.hub_open(h["data"]["id"]) and Vector2(h["pos"].x - o.x, h["pos"].z - o.z).length() < 260.0:
 			add.call(h["data"]["short"], h["pos"], Color(0.80, 0.86, 0.90))
@@ -489,6 +496,7 @@ func _build_help() -> void:
 		"10 km 구역 하나를 다 닦으면 그 보너스가 두 벽 전체에 걸립니다. 뒤로 갈수록 한 번에 크게 닦입니다",
 		"벽을 뚫은 통로(1 km마다)로 도시와 건너편 북벽에 갑니다. 북벽은 단가가 1.5배",
 		"350 m 앞 비행 격납고(손으로 3,000 m²): 제트팩(공중에서 Space), 비행선(K로 부르기)",
+		"기지 서쪽 낭비 광장: 라디오, 불꽃놀이, 동상, 캡슐 뽑기. 쓸모는 없습니다. U: 휴대용 라디오 · I: 주파수 · O: 다음 곡 · 카트에서 X: 경적",
 		"고양이를 만나면 E로 쓰다듬으세요. 손값이 오르고, 골골송이 콤보를 지켜 줍니다",
 		"M: 마우스 방식(원격 접속이면 커서, 직접 앉아서 하면 고정이 편합니다)",
 		"P: 함께하기(멀티) · X: 손 흔들기, 함께할 때는 동료에게 위치 신호 · Esc: 메뉴와 설정",
@@ -753,6 +761,45 @@ func _items() -> Array:
 			out.append(_row("먹은 것: %s" % (Game.FOODS[Game.food]["name"] if Game.food > 0 else "없음"), "%s · %d초 남음" % [Game.FOODS[Game.food]["note"], int(Game.food_t)] if Game.food > 0 else "하나를 먹으면 3분 간다. 새로 먹으면 바뀐다", false, func(): pass))
 			for i in range(1, Game.FOODS.size()):
 				out.append(_row("%s   %s 리얄" % [Game.FOODS[i]["name"], Game.fmt(fc2)], "3분 동안 " + Game.FOODS[i]["note"], m >= fc2, func(): Game.order("food", i)))
+		"radio":
+			if Game.radio_lv < Game.RADIO.size():
+				var rn: Dictionary = Game.RADIO[Game.radio_lv]
+				out.append(_row("%s   %s 리얄" % [rn["name"], Game.fmt(rn["cost"])], rn["note"], m >= rn["cost"], func(): Game.order("radio")))
+			else:
+				out.append(_row("금박 스피커   보유", "더 비싼 소리는 없다. 소리는 그대로다", false, func(): pass))
+			var sts: Array = world.radio.st
+			for i in mini(Game.ch_n, sts.size()):
+				var onn: bool = Game.radio_ch == i
+				out.append(_row("%s   %s" % [sts[i]["name"], "나오는 중" if onn else "맞추기"], "%d곡. 누르면 모두에게 바뀐다" % sts[i]["files"].size() if sts[i]["files"].size() > 1 else "%s. 누르면 모두에게 바뀐다" % world.radio.title(sts[i]["files"][0]), not onn, func(): Game.order("tune", i)))
+			if Game.radio_lv > 0 and Game.ch_n < sts.size():
+				out.append(_row("새 주파수 열기: %s   %s 리얄" % [sts[Game.ch_n]["name"], Game.fmt(Game.station_cost())], "노래가 다르다. 그뿐이다", m >= Game.station_cost(), func(): Game.order("station")))
+			if Game.radio_lv > 0:
+				out.append(_row("광장 라디오 끄기" if Game.radio_ch >= 0 else "광장 라디오   꺼져 있음", "조용한 사막도 나쁘지 않다", Game.radio_ch >= 0, func(): Game.order("tune", -1)))
+				out.append(_row("휴대용 라디오: %s" % ("켜짐" if Game.my_radio else "꺼짐"), "어디서나 나만 듣는다. U: 켜고 끄기 · I: 주파수 · O: 다음 곡. 내 노래는 설정 → 소리에서 넣는다", true, func(): world.radio.toggle()))
+		"junk":
+			out.append(_row("낭비한 돈 %s 리얄   칭호: %s" % [Game.fmt(floor(Game.wasted)), Game.WASTE_RANK[Game.waste_rank()][1]], "다음 칭호까지 %s 리얄" % Game.fmt(ceil(Game.WASTE_RANK[Game.waste_rank() + 1][0] - Game.wasted)) if Game.waste_rank() < Game.WASTE_RANK.size() - 1 else "더 오를 곳이 없다", false, func(): pass))
+			for i in Game.HORNS.size():
+				var hq: Array = Game.HORNS[i]
+				if Game.horns & (1 << i):
+					out.append(_row("경적: %s   %s" % [hq[0], "달려 있음" if Game.horn == i else "달기"], "카트에서 X", Game.horn != i, func(): Game.grant("horn", i)))
+				else:
+					out.append(_row("경적: %s   %s 리얄" % [hq[0], Game.fmt(hq[1])], ["", "점잖지 못하다", "소는 없다", "근처 고양이가 대답한다", "바다까지 85 km", "카트가 왕처럼 군다"][i], m >= hq[1], func(): Game.order("horn", i)))
+			if Game.dancers < Game.DANCER_MAX:
+				out.append(_row("바람 인형 %d/%d   %s 리얄" % [Game.dancers, Game.DANCER_MAX, Game.fmt(Game.dancer_cost())], "광장에서 춤춘다. 라디오를 켜면 박자를 탄다", m >= Game.dancer_cost(), func(): Game.order("dancer")))
+			else:
+				out.append(_row("바람 인형 %d/%d" % [Game.dancers, Game.DANCER_MAX], "더 세울 자리가 없다", false, func(): pass))
+		"fw":
+			for i in Game.FW.size():
+				var fq: Array = Game.FW[i]
+				out.append(_row("%s   %s 리얄" % [fq[0], Game.fmt(fq[1])], fq[4] + ("" if Game.fw_t <= 0.0 else " · 지금 쏘는 중"), m >= fq[1] and Game.fw_t <= 0.0, func():
+					Game.order("fw", i)
+					close_all.call_deferred()))
+		"statue":
+			if Game.statue < Game.STATUE_H.size():
+				var nh: float = Game.STATUE_H[Game.statue]
+				out.append(_row("내 동상 %s   %s 리얄" % ["세우기" if Game.statue == 0 else "키우기", Game.fmt(Game.statue_cost())], ("높이 %s m. 금색이다" % Game.num(nh)) if Game.statue == 0 else "높이 %s m → %s m%s" % [Game.num(Game.STATUE_H[Game.statue - 1]), Game.num(nh), ". 벽보다 높다" if nh > Game.WALL_H else ""], m >= Game.statue_cost(), func(): Game.order("statue")))
+			else:
+				out.append(_row("내 동상   600 m", "우주에서도 보일지 모른다. 확인된 바 없다", false, func(): pass))
 		"cathome":
 			var cn: int = Game.cats.size()
 			out.append(_row("고양이 도감 %d/%d" % [cn, Game.CATS.size()], "손으로 닦은 값 +%.1f%% (한 마리에 %.1f%%). 처음 만난 고양이를 쓰다듬으면 오른다. 벽 턱, 상점 앞, 양쪽 끝에도 있다" % [Game.cat_bonus() * 100.0, Game.CAT_PAY[Game.cat_home] * 100.0], false, func(): pass))
@@ -898,6 +945,8 @@ func _process(dt: float) -> void:
 	combo_l.text = mults
 	combo_l.modulate.a = 1.0 if Game.combo > 1.05 or Game.rush > 0.0 or Game.storm > 0.0 or hy > 3.0 or Game.drunk > 0 or Game.food > 0 or Game.cat_t > 0.0 else 0.45
 	stat_l.text = "%s · 반경 %.2f m · 단가 %.2f\n%s m²/초 · +%s 리얄/초\n높이 %d m · 이 섹터 %d%% · 끝낸 섹터 %d" % [Game.TOOLS[Game.tool]["name"], Game.brush_r(), Game.pay(), Game.fmt(Game.rate_ema if Game.rate_ema > 0.005 else 0.0), Game.fmt(Game.income_ema if Game.income_ema > 0.005 else 0.0), int(hy), int(sp * 100.0), Game.secs_done]
+	radio_l.text = world.radio.now()
+	radio_l.visible = radio_l.text != ""
 	medal_l.visible = Game.hub_open("office") or Game.found.size() > 0
 	medal_l.text = "훈장 %d · 분실물 %d/%d" % [Game.medals, Game.found.size(), Game.FINDS.size()]
 	var gs: Array = Game.next_goals()

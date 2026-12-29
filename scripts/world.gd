@@ -58,6 +58,8 @@ var sky: Node3D               # 비행선·열기구(airship.gd)
 var mega: Node3D              # 초대형 장비(mega.gd)
 var cine: Node3D              # 도입 영상·열차 등 장면(cine.gd)
 var cats: Node3D              # 고양이(cats.gd)
+var plaza: Node3D             # 낭비 광장(plaza.gd)
+var radio: Node               # 라디오(radio.gd)
 var title: Node               # 시작 화면(title.gd). 게임 중에는 없다
 var ship_call = null          # 부른 비행선이 갈 곳
 var _ship := {}
@@ -146,6 +148,9 @@ func _ready() -> void:
 	marker(_ship["node"], "비행선", Vector3(0.0, 3.6, 0.0)).name = "Tag"
 	sfx = load("res://scripts/sfx.gd").new()
 	sfx.world = self
+	radio = load("res://scripts/radio.gd").new()
+	radio.world = self
+	add_child(radio)
 	var mus: Node = load("res://scripts/music.gd").new()
 	mus.world = self
 	add_child(mus)
@@ -166,6 +171,9 @@ func _ready() -> void:
 	cats = load("res://scripts/cats.gd").new()
 	cats.world = self
 	add_child(cats)
+	plaza = load("res://scripts/plaza.gd").new()
+	plaza.world = self
+	add_child(plaza)
 	apply_opts()
 	title = load("res://scripts/title.gd").new()
 	title.world = self

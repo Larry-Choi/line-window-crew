@@ -1,0 +1,19 @@
+[remap]
+
+importer="oggvorbisstr"
+type="AudioStreamOggVorbis"
+uid="uid://d0o70a80bwohb"
+path="res://.godot/imported/야간 수당.ogg-c52c156daa5ece3d67fec7fcbfb25ec3.oggvorbisstr"
+
+[deps]
+
+source_file="res://assets/radio/88.8 심야 작업등/야간 수당.ogg"
+dest_files=["res://.godot/imported/야간 수당.ogg-c52c156daa5ece3d67fec7fcbfb25ec3.oggvorbisstr"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

@@ -1,0 +1,19 @@
+[remap]
+
+importer="oggvorbisstr"
+type="AudioStreamOggVorbis"
+uid="uid://umybmpgn48aj"
+path="res://.godot/imported/고양이는 언제나 옳다.ogg-f4eb2e2f05bb021bf8bfe077c36a512b.oggvorbisstr"
+
+[deps]
+
+source_file="res://assets/radio/107.9 냥이 방송/고양이는 언제나 옳다.ogg"
+dest_files=["res://.godot/imported/고양이는 언제나 옳다.ogg-f4eb2e2f05bb021bf8bfe077c36a512b.oggvorbisstr"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

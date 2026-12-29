@@ -9,7 +9,7 @@ signal changed                 # 명단이나 연결 상태가 바뀌었다
 const PORT := 24565
 const LAN_PORT := 24566
 const MAX := 4
-const VER := 7                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
+const VER := 8                 # 규칙이 바뀌면 올린다. 다르면 같은 방에 못 들어간다
 const CHUNK := 180000          # 큰 상태는 이만큼씩 나눠 보낸다(스팀 한 묶음 한도가 512 KB)
 const Avatar := preload("res://scripts/avatar.gd")
 const SteamLink := preload("res://scripts/steam_link.gd")
@@ -437,7 +437,7 @@ func _resynced(d) -> void:
 # ── 자세 ──
 const N := 34
 func pack(s) -> PackedFloat32Array:
-	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0) | (256 if s.jet else 0) | ((s.pal + 1) << 9)
+	var fl: int = (1 if s.touch else 0) | (2 if s.wiping else 0) | (4 if s.gliding else 0) | (8 if s.unloading else 0) | (16 if s.rolling else 0) | (32 if s.wave else 0) | (64 if s.side < 0 else 0) | (128 if s.gside < 0 else 0) | (256 if s.jet else 0) | ((s.pal + 1) << 9) | (16384 if s.radio else 0)
 	return PackedFloat32Array([s.mode, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.pitch, s.look, s.heading, s.wall.x, s.wall.y, s.cart.x, s.cart.y, s.cart_yaw, s.steer, s.gond.x, s.gond.y, s.goff, s.ring.x, s.ring.y, s.ring.z, fl, s.move, s.r, s.tool, s.bob, clampf(Game.carried / maxf(1.0, Game.cap()), 0.0, 1.0), s.hat, s.kegs, s.drunk, s.ship.x, s.ship.y, s.ship.z, s.ship_yaw, s.thrust])
 
 func _sane(a: PackedFloat32Array) -> bool:
@@ -638,7 +638,9 @@ func c_act(kind: String, data) -> void:
 	if kind == "surge":
 		if typeof(data) != TYPE_PACKED_FLOAT32_ARRAY or data.size() != 6 or not (data[4] > 0.0 and data[4] < 15.0 and data[5] > 0.0 and data[5] < 90.0):
 			return
-	if not kind in ["rush", "capsule", "ping", "surge"]:
+	if kind == "honk" and (typeof(data) != TYPE_ARRAY or data.size() != 2 or typeof(data[0]) != TYPE_INT or typeof(data[1]) != TYPE_VECTOR3 or not data[1].is_finite()):
+		return
+	if not kind in ["rush", "capsule", "ping", "surge", "honk"]:
 		return
 	if (kind == "rush" and data != null) or (kind in ["capsule", "ping"] and typeof(data) != TYPE_VECTOR3):
 		return
@@ -655,6 +657,10 @@ func _event(kind: String, data) -> void:
 			Game.toast.emit("%s 님이 황금 얼룩을 잡았습니다. 모두 러시 %d초" % [data[0], int(Game.rush)], true)
 		"fire":   # 방장이 초대형 장비 발사를 알렸다
 			Game.fired.emit(int(data[0]), int(data[1]), int(data[2]), int(data[3]))
+		"fw":
+			Game.fw_shot.emit(int(data[0]), int(data[1]))
+		"honk":
+			world.plaza.honk_at(int(data[1][0]), data[1][1])
 		"capsule":
 			world.fly_capsule(data[1], 0.0, 0.0)
 		"surge":

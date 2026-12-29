@@ -174,6 +174,91 @@ const HATS := [
 	{"name": "어항", "cost": 900000.0, "note": "물결포를 40% 빨리 다시 쏜다. 금붕어는 플라스틱"},
 	{"name": "왕관", "cost": 1.2e7, "note": "손으로 닦은 값 +15%"},
 ]
+# ── 낭비 광장: 성능에는 아무 도움이 안 되는 것들. 낭비한 돈은 `wasted`에 쌓이고 칭호만 오른다 ──
+const WASTE_POS := Vector3(-86.0, 0.0, 121.0)   # 기지 서쪽
+const RADIO := [
+	{"name": "고물 라디오", "cost": 800.0, "note": "광장에 놓이고, 휴대용도 하나씩 받는다. 지직거린다"},
+	{"name": "하이파이 스피커", "cost": 40000.0, "note": "지직거리지 않는다. 스피커 벽이 생긴다"},
+	{"name": "금박 스피커", "cost": 5.0e6, "note": "소리는 똑같다. 하지만 금이다"},
+]
+const STATION_COST := [0.0, 2500.0, 30000.0, 400000.0, 6.0e6]   # 주파수를 하나씩 연다. 첫 방송은 라디오에 딸려 온다
+const DANCER_MAX := 8
+const STATUE_H := [2.2, 4.0, 7.0, 12.0, 20.0, 35.0, 60.0, 100.0, 170.0, 280.0, 420.0, 600.0]   # 마지막은 벽보다 높다
+const HORNS := [["삑", 0.0], ["뿡", 300.0], ["음매", 3000.0], ["냐옹", 9999.0], ["뱃고동", 80000.0], ["팡파르", 1.5e6]]
+const FW := [   # 불꽃놀이 [이름, 값, 발수, 시간(초), 설명]
+	["불꽃 한 봉지", 1000.0, 7, 6.0, "일곱 발"], ["불꽃 대회", 60000.0, 45, 24.0, "마흔다섯 발. 하트와 고양이도 있다"], ["170 km 불꽃놀이", 8.0e6, 170, 50.0, "벽을 따라 끝에서 끝까지"],
+]
+const FIGS := [["카트", 10], ["곤돌라", 10], ["로봇 청소기", 10], ["드론", 10], ["살수 포탑", 8], ["야자수", 10], ["케그", 10], ["정산 캡슐", 10], ["분실물 상자", 8], ["제트팩", 6],
+	["맥주 모자", 8], ["선인장 모자", 8], ["왕관", 4], ["치즈 고양이", 6], ["삼색 고양이", 6], ["까만 고양이", 6], ["샴 고양이", 4], ["더 라인", 5], ["작업자", 4], ["금색 오리", 2]]
+const WISHES := ["아무 일도 일어나지 않았습니다", "물이 조금 튀었습니다", "동전이 가라앉았습니다. 보기 좋습니다", "분수가 반짝인 것 같습니다. 기분 탓입니다", "소원이 접수되었습니다. 처리에 170년이 걸립니다", "던지는 자세가 좋았습니다", "물고기는 없습니다. 고양이가 확인했습니다", "앞사람 소원이 아직 처리 중입니다"]
+const WISH_DUCK := 30         # 동전을 이만큼 던지면 오리가 떠오른다
+const WASTE_RANK := [[0.0, "알뜰한 작업자"], [1000.0, "기분파"], [20000.0, "큰손"], [3.0e5, "통 큰 사장님"], [5.0e6, "지름신"], [8.0e7, "걸어 다니는 경기 부양책"], [1.0e9, "사막의 전설"]]
+signal fw_shot(size: int, seed_v: int)
+signal got_fig(i: int, fresh: bool)
+signal wished(n: int)
+var radio_lv := 0
+var ch_n := 0                 # 연 주파수 수
+var radio_ch := 0             # 광장 라디오가 틀고 있는 방송(-1 꺼짐). 모두에게 같다
+var dancers := 0
+var statue := 0
+var horns := 1                # 산 경적(비트)
+var figs: Array = []          # 뽑은 모형 수
+var pulls := 0
+var wishes := 0
+var wasted := 0.0
+var fw_t := 0.0               # 불꽃놀이가 끝날 때까지
+# 나만의 것(설정에 저장)
+var horn := 0
+var my_radio := false         # 휴대용 라디오를 켰다
+var my_ch := 0
+var vol_radio := 0.8
+
+static func num(x: float) -> String:   # 7.0 → "7", 2.2 → "2.2"
+	return str(x).trim_suffix(".0")
+
+func waste_rank() -> int:
+	var r := 0
+	for i in WASTE_RANK.size():
+		if wasted >= WASTE_RANK[i][0]:
+			r = i
+	return r
+
+func waste(c: float) -> bool:   # 돈을 버린다
+	var r := waste_rank()
+	if not spend(c):
+		return false
+	wasted += c
+	if waste_rank() > r:
+		Net.say("지금까지 %s 리얄 낭비. 칭호: %s" % [fmt(floor(wasted)), WASTE_RANK[waste_rank()][1]], true, "job")
+	return true
+
+func station_cost() -> float:
+	return STATION_COST[mini(ch_n, STATION_COST.size() - 1)]
+
+func dancer_cost() -> float:
+	return ceil(700.0 * pow(1.7, dancers))
+
+func statue_cost() -> float:
+	return 2000.0 * pow(3.0, statue)
+
+func gacha_cost() -> float:
+	return ceil(300.0 * pow(1.05, pulls))
+
+func wish_cost() -> float:
+	return maxf(10.0, floor(money * 0.01))
+
+func fig_kinds() -> int:
+	var n := 0
+	for q in figs:
+		n += 1 if q > 0 else 0
+	return n
+
+func _no_waste() -> void:
+	radio_lv = 0; ch_n = 0; radio_ch = 0; dancers = 0; statue = 0; horns = 1; pulls = 0; wishes = 0; wasted = 0.0; fw_t = 0.0
+	figs = []
+	figs.resize(FIGS.size())
+	figs.fill(0)
+
 # 노점: 3분 동안 가는 음식 하나
 const FOODS := [
 	{"name": "없음", "note": ""},
@@ -407,6 +492,10 @@ func save_settings() -> void:
 	c.set_value("me", "hat", hat)
 	c.set_value("me", "last_ip", last_ip)
 	c.set_value("me", "pal", pal)
+	c.set_value("me", "horn", horn)
+	c.set_value("me", "my_radio", my_radio)
+	c.set_value("me", "my_ch", my_ch)
+	c.set_value("ui", "vol_radio", vol_radio)
 	c.set_value("me", "slot", slot)
 	for k in opt:
 		c.set_value("opt", k, opt[k])
@@ -429,6 +518,10 @@ func load_settings() -> void:
 		last_ip = str(c.get_value("me", "last_ip", ""))
 		pal = clampi(int(c.get_value("me", "pal", -1)), -1, CATS.size() - 1)
 		slot = clampi(int(c.get_value("me", "slot", 0)), 0, 2)
+		horn = clampi(int(c.get_value("me", "horn", 0)), 0, HORNS.size() - 1)
+		my_radio = bool(c.get_value("me", "my_radio", false))
+		my_ch = maxi(0, int(c.get_value("me", "my_ch", 0)))
+		vol_radio = clampf(float(c.get_value("ui", "vol_radio", 0.8)), 0.0, 1.0)
 		for k in opt:
 			var v = c.get_value("opt", k, opt[k])
 			if typeof(v) == typeof(opt[k]) or (typeof(v) in [TYPE_INT, TYPE_FLOAT] and typeof(opt[k]) in [TYPE_INT, TYPE_FLOAT]):
@@ -458,6 +551,7 @@ var team := false            # 15 m 안에서 동료가 함께 닦고 있다
 var furn_flow := 0.0         # 지금 굽는 속도
 
 func _ready() -> void:
+	_no_waste()
 	load_settings()
 	_clear_glass()
 	load_game()
@@ -735,8 +829,17 @@ func grant(kind: String, i: int) -> void:
 			save_settings()
 		"train":
 			rode.emit(i)
+		"horn":
+			horn = clampi(i, 0, HORNS.size() - 1)
+			save_settings()
+			sound.emit("honk%d" % horn)
+		"fig":
+			got_fig.emit(i % 100, i >= 100)
+		"wish":
+			wished.emit(i)
 
 func _personal(dt: float) -> void:   # 취기, 음식, 휴게소 시세
+	fw_t = maxf(0.0, fw_t - dt)
 	if drunk > 0:
 		drunk_t -= dt
 		if drunk_t <= 0.0:
@@ -1321,6 +1424,61 @@ func do_order(kind: String, i: int, who: String, by := 1) -> void:
 			if not rail_pass and spend(PASS_COST):
 				rail_pass = true
 				what = "철도 정기권"
+		"radio":
+			if radio_lv < RADIO.size() and waste(RADIO[radio_lv]["cost"]):
+				radio_lv += 1
+				if ch_n == 0:
+					ch_n = 1
+					radio_ch = 0
+				what = RADIO[radio_lv - 1]["name"]
+		"station":
+			if radio_lv > 0 and ch_n < Net.world.radio.st.size() and waste(station_cost()):
+				ch_n += 1
+				radio_ch = ch_n - 1
+				what = "주파수 %s" % Net.world.radio.st[ch_n - 1]["name"]
+		"tune":   # 광장 라디오: 한 사람이 돌리면 모두에게 바뀐다
+			if radio_lv > 0 and i >= -1 and i < ch_n:
+				radio_ch = i
+		"dancer":
+			if dancers < DANCER_MAX and waste(dancer_cost()):
+				dancers += 1
+				what = "바람 인형"
+		"statue":
+			if statue < STATUE_H.size() and waste(statue_cost()):
+				statue += 1
+				Net.say("동상이 %s m가 되었습니다%s" % [num(STATUE_H[statue - 1]), ". 벽보다 높습니다" if STATUE_H[statue - 1] > 500.0 else ""], true, "job")
+		"horn":
+			if i > 0 and i < HORNS.size() and horns & (1 << i) == 0 and waste(HORNS[i][1]):
+				horns |= 1 << i
+				what = "경적 '%s'" % HORNS[i][0]
+				_hand_over(by, "horn", i)
+		"fw":
+			if i >= 0 and i < FW.size() and fw_t <= 0.0 and waste(FW[i][1]):
+				fw_t = FW[i][3]
+				var sd2 := randi() % 1000000
+				Net.event("fw", [i, sd2])
+				fw_shot.emit(i, sd2)
+				what = FW[i][0]
+		"gacha":
+			if waste(gacha_cost()):
+				pulls += 1
+				var tot := 0
+				for q in FIGS:
+					tot += q[1]
+				var rr := randi() % tot
+				var fi := 0
+				while rr >= FIGS[fi][1]:
+					rr -= FIGS[fi][1]
+					fi += 1
+				figs[fi] += 1
+				_hand_over(by, "fig", fi + (100 if figs[fi] == 1 else 0))
+				if figs[fi] == 1 and fig_kinds() == FIGS.size():
+					medals += 3
+					Net.say("모형 %d종을 다 모았습니다. 훈장 +3" % FIGS.size(), true, "find")
+		"wish":
+			if waste(wish_cost()):
+				wishes += 1
+				_hand_over(by, "wish", wishes)
 		"mega":
 			if i >= 0 and i < MEGA.size() and mega_open() and mega_lv[i] < MEGA_MAX and spend(mega_cost(i)):
 				mega_lv[i] += 1
@@ -1376,14 +1534,15 @@ func upgrades() -> Dictionary:
 	return {"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "cart_lv": cart_lv, "has_caps": has_caps, "has_glide": has_glide, "has_boots": has_boots,
 		"furn": furn, "kiln": kiln, "medals": medals, "contracts_done": contracts_done, "perks": perks.duplicate(), "robots": robots.duplicate(), "mx": mx.duplicate(), "found": found.duplicate(),
 		"turret_n": turret_n, "turrets": turrets.duplicate(true), "press": press, "has_wave": has_wave, "flag": flag.duplicate(), "shift": shift, "front_0": front_0, "won": won,
-		"hats": hats, "brew": brew, "stations": stations.duplicate(), "jet_lv": jet_lv, "ship_lv": ship_lv, "rail_pass": rail_pass, "mega_lv": mega_lv.duplicate(), "mega_cd": mega_cd.duplicate(), "zones": zones.duplicate(), "cat_home": cat_home, "cats": cats.duplicate()}
+		"hats": hats, "brew": brew, "stations": stations.duplicate(), "jet_lv": jet_lv, "ship_lv": ship_lv, "rail_pass": rail_pass, "mega_lv": mega_lv.duplicate(), "mega_cd": mega_cd.duplicate(), "zones": zones.duplicate(), "cat_home": cat_home, "cats": cats.duplicate(),
+		"radio_lv": radio_lv, "ch_n": ch_n, "radio_ch": radio_ch, "dancers": dancers, "statue": statue, "horns": horns, "figs": figs.duplicate(), "pulls": pulls, "wishes": wishes, "wasted": wasted}
 
 func apply_upgrades(u: Dictionary) -> void:
 	var g0 := has_gondola
 	var c0 := cart_lv
 	var s0 := ship_lv
 	var j0 := jet_lv
-	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won", "hats", "brew", "stations", "jet_lv", "ship_lv", "rail_pass", "mega_lv", "cat_home"]:
+	for k in ["tool", "has_gondola", "cable", "winch", "cart_lv", "has_caps", "has_glide", "has_boots", "furn", "kiln", "medals", "contracts_done", "perks", "robots", "mx", "turret_n", "turrets", "press", "has_wave", "flag", "shift", "front_0", "won", "hats", "brew", "stations", "jet_lv", "ship_lv", "rail_pass", "mega_lv", "cat_home", "radio_lv", "ch_n", "radio_ch", "dancers", "statue", "horns", "figs", "pulls", "wishes", "wasted"]:
 		if u.has(k):
 			set(k, u[k])
 	for i in u.get("found", []):
@@ -1529,7 +1688,7 @@ func state_dict() -> Dictionary:
 		"tool": tool, "has_gondola": has_gondola, "cable": cable, "winch": winch, "has_boots": has_boots, "ctrl_visited": ctrl_visited,
 		"robots": robots, "mx": mx, "front_0": front_0, "front_n": front_n, "col_prog": col_prog, "hand_z": _pack_ints(hand.keys()), "partial": p,
 		"turret_n": turret_n, "turrets": turrets, "press": press, "has_wave": has_wave, "flag": flag, "shift": shift, "gondola_side": gondola_side, "truck_side": truck_side,
-		"hats": hats, "brew": brew, "stations": stations, "rail_pass": rail_pass, "mega_lv": mega_lv, "cats": cats, "cat_home": cat_home, "cdone": _pack_cols(), "keg_n": keg_n, "keg_v": keg_v, "jet_lv": jet_lv, "ship_lv": ship_lv, "ship": [ship_pos.x, ship_pos.y, ship_pos.z, ship_yaw],
+		"hats": hats, "brew": brew, "stations": stations, "rail_pass": rail_pass, "mega_lv": mega_lv, "cats": cats, "cat_home": cat_home, "radio_lv": radio_lv, "ch_n": ch_n, "radio_ch": radio_ch, "dancers": dancers, "statue": statue, "horns": horns, "figs": figs, "pulls": pulls, "wishes": wishes, "wasted": wasted, "cdone": _pack_cols(), "keg_n": keg_n, "keg_v": keg_v, "jet_lv": jet_lv, "ship_lv": ship_lv, "ship": [ship_pos.x, ship_pos.y, ship_pos.z, ship_yaw],
 		"gondola_x": gondola_x, "gondola_y": gondola_y, "truck_x": truck_x, "secs_done": secs_done, "play_sec": play_sec, "won": won, "tod": tod,
 		"saved_at": Time.get_unix_time_from_system(),
 	}
@@ -1621,6 +1780,12 @@ func apply_state(d: Dictionary) -> void:
 	var ml = d.get("mega_lv", [])
 	for i in MEGA.size():
 		mega_lv[i] = clampi(int(ml[i]), 0, MEGA_MAX) if i < ml.size() else 0
+	radio_lv = clampi(int(d.get("radio_lv", 0)), 0, RADIO.size()); ch_n = maxi(0, int(d.get("ch_n", 0))); radio_ch = maxi(-1, int(d.get("radio_ch", 0)))
+	dancers = clampi(int(d.get("dancers", 0)), 0, DANCER_MAX); statue = clampi(int(d.get("statue", 0)), 0, STATUE_H.size()); horns = int(d.get("horns", 1)) | 1
+	pulls = maxi(0, int(d.get("pulls", 0))); wishes = maxi(0, int(d.get("wishes", 0))); wasted = maxf(0.0, float(d.get("wasted", 0.0)))
+	var fg = d.get("figs", [])
+	for i in FIGS.size():
+		figs[i] = maxi(0, int(fg[i])) if i < fg.size() else 0
 	cats = []
 	for q in d.get("cats", []):
 		if int(q) >= 0 and int(q) < CATS.size() and not cats.has(int(q)):
@@ -1702,6 +1867,7 @@ func reset_vars() -> void:
 	front_0 = BASE_COLS; front_n = 0; turret_n = 0; turrets = []; press = 0; has_wave = false; flag = {}; shift = 0; gondola_side = 1; truck_side = 1
 	wave_cd = 0.0; crew_rate = 0.0; turret_rate = 0.0
 	jet_lv = 0; fuel = 1.0; ship_lv = 0; ship_pos = SHIP_HOME; ship_yaw = PI * 0.5
+	_no_waste()
 	rail_pass = false; mega_lv = [0, 0, 0, 0]; mega_cd = [0.0, 0.0, 0.0, 0.0]; cats = []; cat_home = 0; cat_t = 0.0
 	hats = 1; brew = 0; stations = [8]; keg_n = 0; keg_v = 0.0; drunk = 0; drunk_t = 0.0; food = 0; food_t = 0.0; _sold = {}
 	col_prog = 0.0; _clear_glass()

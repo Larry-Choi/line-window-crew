@@ -91,9 +91,12 @@ func show_tab(i: int) -> void:
 			_slide("전체 음량", "master", 0.0, 1.0, 0.01, func(x: float): return "%d%%" % int(round(x * 100.0)))
 			_row_slide("배경음악", 0.0, 1.0, 0.01, func(): return Game.vol_music, func(x: float): Game.vol_music = x, func(x: float): return "%d%%" % int(round(x * 100.0)))
 			_row_slide("효과음", 0.0, 1.0, 0.01, func(): return Game.vol_fx, func(x: float): Game.vol_fx = x, func(x: float): return "%d%%" % int(round(x * 100.0)))
+			_row_slide("라디오", 0.0, 1.0, 0.01, func(): return Game.vol_radio, func(x: float): Game.vol_radio = x, func(x: float): return "%d%%" % int(round(x * 100.0)))
 			_row_pick("소리", ["끔", "켬"], func(): return int(Game.sound_on), func(k: int): Game.sound_on = k == 1)
 			_row_pick("음악", ["끔", "켬"], func(): return int(Game.music_on), func(k: int): Game.music_on = k == 1)
 			_check("다른 창을 볼 때 음소거", "mute_bg")
+			_note("내 노래: 아래 폴더에 mp3·ogg·wav 파일을 넣으면 휴대용 라디오(U)에 '내 노래' 채널이 생깁니다. 나만 듣습니다. 지금 %d곡" % hud.world.radio.mine()["files"].size())
+			body.add_child(hud.big_button("내 노래 폴더 열기", func(): hud.world.radio.open_folder()))
 		"조작":
 			_row_pick("마우스 방식", ["화면 고정", "커서로 조준"], func(): return int(Game.cursor_mode), func(k: int): Game.cursor_mode = k == 1, "원격 접속으로 하면 커서로 조준이 맞습니다")
 			_slide("마우스 감도", "sens", 0.2, 3.0, 0.05, func(x: float): return "%.2f" % x)
@@ -102,7 +105,7 @@ func show_tab(i: int) -> void:
 			_slide("패드 시점 감도", "pad_sens", 0.2, 3.0, 0.05, func(x: float): return "%.2f" % x)
 			_check("패드 상하 반전", "pad_inv")
 			_check("패드 진동", "rumble")
-			_note("패드: 왼쪽 스틱 이동, 오른쪽 스틱 시점, RT 닦기, LT 물결포, Ⓐ 점프, LB 달리기·하강, Ⓧ 상호작용, Ⓨ 흡착 부츠, Ⓑ 의뢰 수락, 십자 위·왼쪽·오른쪽·아래로 트럭·곤돌라·카트·비행선 부르기, 보기 버튼 지도, 메뉴 버튼 일시정지, RB 캡슐, RB+Ⓨ 포탑, RB+Ⓧ 깃발, RB+Ⓐ 도움말")
+			_note("패드: 왼쪽 스틱 이동, 오른쪽 스틱 시점, RT 닦기, LT 물결포, Ⓐ 점프, LB 달리기·하강, Ⓧ 상호작용, Ⓨ 흡착 부츠, Ⓑ 의뢰 수락, 십자 위·왼쪽·오른쪽·아래로 트럭·곤돌라·카트·비행선 부르기, 보기 버튼 지도, 메뉴 버튼 일시정지, RB 캡슐, RB+Ⓨ 포탑, RB+Ⓧ 깃발, RB+Ⓐ 도움말, RB+십자 위·오른쪽·왼쪽 휴대용 라디오 켜기·주파수·다음 곡")
 		"키 배치":
 			_note("바꿀 동작을 누르고 새 키를 누르세요. 이미 쓰는 키면 두 동작이 서로 바뀝니다. Esc는 취소")
 			for a in Keys.ACTS:

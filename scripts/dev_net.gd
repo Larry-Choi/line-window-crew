@@ -52,6 +52,9 @@ func sum() -> String:   # 유리 상태 요약. 모두 같아야 한다
 		n += Game.partial_n[k]
 	return "%d/%d/%d/%d/%d" % [hk.size(), pk.size(), n, h, Game.tot_n]
 
+func _heard() -> bool:   # 자리에서 나는 소리 가운데 뿡이 있는가
+	return world.sfx._pool3.any(func(q): return q.playing and q.stream == world.sfx._st["honk1"])
+
 func stand(x: float, z: float) -> void:
 	world.player.place(Vector3(x, 0.1, z))
 
@@ -131,6 +134,10 @@ func _host() -> void:
 	await until(func(): return world.mega.runs.is_empty(), 40.0)
 	ok("닦인 만큼 면적이 는다 (%.0f m²)" % (Game.area_done() - a0), Game.area_done() - a0 > 30000.0)
 	ok("참가자가 만난 고양이가 도감에 오른다", await until(func(): return Game.cats.has(3), 20.0))
+	Game.money = 1.0e6
+	ok("참가자가 낭비한다: 라디오, 바람 인형, 불꽃", await until(func(): return Game.radio_lv == 1 and Game.dancers == 1 and world.plaza.fw.busy(), 20.0))
+	ok("경적은 산 사람에게만 달린다", await until(func(): return Game.horns & 2 != 0, 20.0) and Game.horn == 0)
+	ok("동료의 경적이 들린다", await until(_heard, 20.0))
 	await secs(4.0)
 	print("NET-SUM2 %s col%d" % [sum(), Game.front_n])
 	await until(func(): return Net.peers.size() == 1, 40.0)
@@ -232,6 +239,20 @@ func _join() -> void:
 	ok("초대형 장비가 내 화면에서도 훑는다", await until(func(): return world.mega.runs.size() == 1, 40.0))
 	await until(func(): return world.mega.runs.is_empty(), 40.0)
 	ok("고양이 도감이 같다", await until(func(): return Game.cats.has(3), 20.0))
+	if slot == 1:
+		await until(func(): return Game.money > 9.0e5, 20.0)
+		Game.order("radio")
+		Game.order("dancer")
+		Game.order("fw", 0)
+		Game.order("horn", 1)
+	ok("산 라디오와 인형이 모두에게 생긴다", await until(func(): return Game.radio_lv == 1 and Game.ch_n == 1 and Game.dancers == 1 and Game.wasted > 2000.0, 20.0))
+	ok("불꽃놀이를 같이 본다", await until(func(): return world.plaza.fw.busy(), 20.0))
+	if slot == 1:
+		ok("내가 산 경적이 달린다", await until(func(): return Game.horn == 1, 20.0))
+		await secs(1.0)
+		world.plaza.honk()
+	else:
+		ok("동료의 경적이 들린다", await until(_heard, 20.0) and Game.horn == 0)
 	await secs(2.0)
 	print("NET-SUM2 %s col%d" % [sum(), Game.front_n])
 	await secs(1.0)

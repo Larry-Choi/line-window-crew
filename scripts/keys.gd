@@ -14,6 +14,7 @@ const ACTS := [
 	["capsule", "정산 캡슐", KEY_Q, -1, "RB"], ["surge", "물결포", KEY_Z, -1, "LT"],
 	["turret", "살수 포탑", KEY_Y, -1, "RB+Ⓨ"], ["flag", "작업 깃발", KEY_J, -1, "RB+Ⓧ"],
 	["accept", "의뢰 수락", KEY_V, JOY_BUTTON_B, "Ⓑ"], ["wave", "손 흔들기 · 신호", KEY_X, JOY_BUTTON_RIGHT_STICK, "오른쪽 스틱 누르기"],
+	["radio", "휴대용 라디오 켜고 끄기", KEY_U, -1, "RB+십자 위"], ["radio_ch", "라디오 주파수", KEY_I, -1, "RB+십자 오른쪽"], ["radio_skip", "라디오 다음 곡", KEY_O, -1, "RB+십자 왼쪽"],
 	["map", "구역 지도", KEY_TAB, JOY_BUTTON_BACK, "보기"], ["pause", "메뉴", KEY_ESCAPE, JOY_BUTTON_START, "메뉴"],
 	["menu", "함께하기", KEY_P, -1, "메뉴"], ["help", "도움말", KEY_H, -1, "RB+Ⓐ"],
 	["mouse_mode", "마우스 방식", KEY_M, -1, ""], ["quality", "그래픽 품질", KEY_G, -1, ""], ["mute", "소리 켜고 끄기", KEY_N, -1, ""], ["music", "음악 켜고 끄기", KEY_B, -1, ""],
@@ -23,7 +24,7 @@ const LOOK := {"look_up": KEY_UP, "look_down": KEY_DOWN, "look_left": KEY_LEFT, 
 const AXES := [["left", JOY_AXIS_LEFT_X, -1.0], ["right", JOY_AXIS_LEFT_X, 1.0], ["fwd", JOY_AXIS_LEFT_Y, -1.0], ["back", JOY_AXIS_LEFT_Y, 1.0],
 	["look_left", JOY_AXIS_RIGHT_X, -1.0], ["look_right", JOY_AXIS_RIGHT_X, 1.0], ["look_up", JOY_AXIS_RIGHT_Y, -1.0], ["look_down", JOY_AXIS_RIGHT_Y, 1.0],
 	["surge", JOY_AXIS_TRIGGER_LEFT, 1.0], ["wipe_pad", JOY_AXIS_TRIGGER_RIGHT, 1.0]]
-const TOKENS := {"E": "interact", "T": "truck", "R": "gondola", "C": "cart", "K": "ship", "Q": "capsule", "F": "boots", "V": "accept", "Y": "turret", "Z": "surge", "J": "flag", "X": "wave",
+const TOKENS := {"E": "interact", "T": "truck", "R": "gondola", "C": "cart", "K": "ship", "Q": "capsule", "F": "boots", "V": "accept", "Y": "turret", "Z": "surge", "J": "flag", "X": "wave", "U": "radio", "I": "radio_ch", "O": "radio_skip",
 	"Tab": "map", "P": "menu", "H": "help", "M": "mouse_mode", "G": "quality", "N": "mute", "B": "music", "Space": "jump", "Shift": "run", "Esc": "pause"}
 
 var bind := {}                 # 동작 → 실제 키
@@ -38,7 +39,7 @@ func _ready() -> void:
 	for a in ACTS:
 		bind[a[0]] = a[2]
 	_re = RegEx.new()
-	_re.compile("(?<![A-Za-z0-9가-힣/+])(WASD|W/S|A/D|왼쪽 버튼|Space|Shift|Tab|Esc|[ETRCKQFVYZJXPHMGNB])(?=(:|로|를|을|으로|는|와|과|만|키| |,|\\)|·|$))")
+	_re.compile("(?<![A-Za-z0-9가-힣/+])(WASD|W/S|A/D|왼쪽 버튼|Space|Shift|Tab|Esc|[ETRCKQFVYZJXPHMGNBUIO])(?=(:|로|를|을|으로|는|와|과|만|키| |,|\\)|·|$))")
 	apply()
 	Input.joy_connection_changed.connect(func(d: int, on: bool):
 		if on:

@@ -45,6 +45,7 @@ class S:
 	var jet := false          # 제트팩으로 떠 있다
 	var thrust := 0.0         # 분사 세기
 	var pack := false         # 제트팩을 메고 있다
+	var radio := false        # 휴대용 라디오를 켰다
 	var ship := Vector3.ZERO  # 비행선 선실 바닥
 	var ship_yaw := 0.0
 	func feet() -> Vector3:
@@ -70,6 +71,8 @@ var tool_head: Node3D
 var _tool_key := ""
 var glider: Node3D
 var pack: Node3D
+var radio: Node3D             # 허리에 찬 라디오
+var _still := 0.0
 var _flames: Array = []
 var spray: GPUParticles3D
 var puffs: GPUParticles3D
@@ -89,7 +92,7 @@ func _ready() -> void:
 	body = world.lk.model("worker/worker.glb", self, Vector3.ZERO, BODY)
 	paint(suit)
 	anim = body.find_child("AnimationPlayer", true, false)
-	for a in ["Idle", "Walking", "Running", "Sitting"]:
+	for a in ["Idle", "Walking", "Running", "Sitting", "Dance"]:
 		if anim.has_animation(a):
 			anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR if a != "Sitting" else Animation.LOOP_NONE
 	var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
@@ -111,6 +114,9 @@ func _ready() -> void:
 	pack = world.lk.jetpack()
 	pack.visible = false
 	add_child(pack)
+	radio = world.lk.hand_radio()
+	radio.visible = false
+	add_child(radio)
 	_flames = [pack.get_node("F0"), pack.get_node("F1")]
 	spray = world.make_spray()
 	add_child(spray)
@@ -232,8 +238,11 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		_play("Wave")
 	elif s.move > 0.1 and not s.gliding and s.mode in [0, 2, 3]:
 		_play("Running" if s.move > 6.0 else "Walking", s.move / (7.0 if s.move > 6.0 else 3.4))
+	elif not local and _still > 2.5 and (s.radio or world.radio.tower_near(s.pos)):   # 음악이 있으면 가만히 못 있는다
+		_play("Dance")
 	else:
 		_play("Idle", 1.6 if s.wiping else 1.0)
+	_still = _still + dt if s.mode == 0 and s.move < 0.1 and not s.wiping and not s.jet and not s.touch and not s.unloading else 0.0
 	ik.head_pitch = s.pitch * 0.75
 	ik.head_yaw = clampf(s.look, -1.2, 1.2) if s.mode in [4, 5] else 0.0
 	ik.twist = move_toward(ik.twist, 0.42 if s.mode in [0, 1, 2] and not s.gliding and not s.wave else 0.0, dt * 3.0)
@@ -252,7 +261,7 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		tool_root.add_child(tool_head)
 		(spray.process_material as ParticleProcessMaterial).emission_sphere_radius = r * 0.8
 		(puffs.process_material as ParticleProcessMaterial).emission_box_extents = Vector3(r * 0.7, r * 0.7, 0.05)
-	var holding: bool = s.mode in [0, 1, 2] and not s.gliding and not s.unloading and not s.wave
+	var holding: bool = s.mode in [0, 1, 2] and not s.gliding and not s.unloading and not s.wave and anim.current_animation != "Dance"
 	var fx: bool = s.wiping and s.mode < 4
 	spray.emitting = fx
 	puffs.emitting = fx or (s.mode in [4, 5] and s.wiping)
@@ -265,6 +274,9 @@ func update(dt: float, cx: Transform3D, wheel: Node3D) -> void:
 		for i in 2:
 			_flames[i].visible = s.jet and s.thrust > 0.05
 			_flames[i].scale = Vector3(1.0, s.thrust * randf_range(0.8, 1.25), 1.0)
+	radio.visible = s.radio and s.mode != 3
+	if radio.visible:
+		radio.global_transform = body.global_transform.orthonormalized() * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0.31, 0.86, 0.02))
 	var gr: Dictionary = ik.grips["R"]
 	var gl: Dictionary = ik.grips["L"]
 	var want := 1.0
